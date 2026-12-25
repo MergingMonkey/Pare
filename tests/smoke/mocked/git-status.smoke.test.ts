@@ -55,15 +55,15 @@ describe("Smoke: git.status", () => {
   }
 
   // ── Scenario 1: Clean repo ──────────────────────────────────────────
-  it("S1 [P0] clean repo returns clean: true and empty arrays", async () => {
+  it("S1 [P0] clean repo returns clean: true and omits empty arrays in compact mode", async () => {
     mockGit("## main...origin/main\n");
     const { parsed } = await callAndValidate({});
     expect(parsed.clean).toBe(true);
-    expect(parsed.staged).toEqual([]);
-    expect(parsed.modified).toEqual([]);
-    expect(parsed.deleted).toEqual([]);
-    expect(parsed.untracked).toEqual([]);
-    expect(parsed.conflicts).toEqual([]);
+    expect(parsed.staged).toBeUndefined();
+    expect(parsed.modified).toBeUndefined();
+    expect(parsed.deleted).toBeUndefined();
+    expect(parsed.untracked).toBeUndefined();
+    expect(parsed.conflicts).toBeUndefined();
     expect(parsed.branch).toBe("main");
     expect(parsed.upstream).toBe("origin/main");
   });
@@ -105,7 +105,7 @@ describe("Smoke: git.status", () => {
     mockGit("## main\n M src/index.ts\n");
     const { parsed } = await callAndValidate({});
     expect(parsed.modified).toEqual(["src/index.ts"]);
-    expect(parsed.staged).toEqual([]);
+    expect(parsed.staged).toBeUndefined();
     expect(parsed.clean).toBe(false);
   });
 
@@ -127,7 +127,7 @@ describe("Smoke: git.status", () => {
   it("S9 [P0] mixed staged + modified + untracked", async () => {
     mockGit("## main\nA  added.ts\n M modified.ts\n?? untracked.txt\n");
     const { parsed } = await callAndValidate({});
-    expect(parsed.staged.length).toBe(1);
+    expect(parsed.staged!.length).toBe(1);
     expect(parsed.modified).toEqual(["modified.ts"]);
     expect(parsed.untracked).toEqual(["untracked.txt"]);
     expect(parsed.clean).toBe(false);
@@ -137,8 +137,8 @@ describe("Smoke: git.status", () => {
   it("S10 [P0] file both staged and worktree modified (MM)", async () => {
     mockGit("## main\nMM src/index.ts\n");
     const { parsed } = await callAndValidate({});
-    expect(parsed.staged.length).toBe(1);
-    expect(parsed.staged[0].file).toBe("src/index.ts");
+    expect(parsed.staged!.length).toBe(1);
+    expect(parsed.staged![0].file).toBe("src/index.ts");
     expect(parsed.modified).toContain("src/index.ts");
   });
 
@@ -287,7 +287,7 @@ describe("Smoke: git.status", () => {
         "1 M. N... 100644 100644 100644 abc abc src/a.ts\n",
     );
     const { parsed } = await callAndValidate({ porcelainVersion: "v2" });
-    expect(parsed.staged.length).toBeGreaterThan(0);
+    expect(parsed.staged!.length).toBeGreaterThan(0);
     expect(parsed.clean).toBe(false);
   });
 
@@ -313,7 +313,7 @@ describe("Smoke: git.status", () => {
     expect(parsed.conflicts).toContain("file1.ts");
     expect(parsed.conflicts).toContain("file2.ts");
     expect(parsed.conflicts).toContain("file3.ts");
-    expect(parsed.conflicts.length).toBe(3);
+    expect(parsed.conflicts!.length).toBe(3);
   });
 
   // ── Scenario 23: untrackedFiles: "normal" (default) ────────────────
@@ -371,7 +371,7 @@ describe("Smoke: git.status", () => {
         "u UU N... N... 100644 100644 100644 100644 abc def ghi conflicted.ts\n",
     );
     const { parsed } = await callAndValidate({ porcelainVersion: "v2" });
-    expect(parsed.conflicts.length).toBeGreaterThan(0);
+    expect(parsed.conflicts!.length).toBeGreaterThan(0);
   });
 
   // ── Scenario 38: porcelain v2 with renames ─────────────────────────
@@ -385,11 +385,11 @@ describe("Smoke: git.status", () => {
         "2 R. N... 100644 100644 100644 abc def R100\tnew.ts\told.ts\n",
     );
     const { parsed } = await callAndValidate({ porcelainVersion: "v2" });
-    expect(parsed.staged.length).toBeGreaterThan(0);
-    expect(parsed.staged[0].status).toBe("renamed");
+    expect(parsed.staged!.length).toBeGreaterThan(0);
+    expect(parsed.staged![0].status).toBe("renamed");
     // Parser currently swaps old/new: splitByTab[1]=newPath is used as oldFile
-    expect(parsed.staged[0].oldFile).toBe("new.ts");
-    expect(parsed.staged[0].file).toBe("old.ts");
+    expect(parsed.staged![0].oldFile).toBe("new.ts");
+    expect(parsed.staged![0].file).toBe("old.ts");
   });
 
   // ── Scenario 40: Nonexistent path ──────────────────────────────────

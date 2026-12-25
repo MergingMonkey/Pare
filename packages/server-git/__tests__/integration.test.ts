@@ -68,9 +68,13 @@ describe("@paretools/git integration", () => {
 
   describe("status", () => {
     it("returns structured status data", async () => {
-      const result = await client.callTool({ name: "status", arguments: {} }, undefined, {
-        timeout: CALL_TIMEOUT,
-      });
+      const result = await client.callTool(
+        { name: "status", arguments: { compact: false } },
+        undefined,
+        {
+          timeout: CALL_TIMEOUT,
+        },
+      );
 
       expect(result.content).toBeDefined();
       expect(Array.isArray(result.content)).toBe(true);

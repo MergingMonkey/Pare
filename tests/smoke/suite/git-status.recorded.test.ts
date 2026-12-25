@@ -72,51 +72,51 @@ describe("Recorded: git.status", () => {
     mockGitWithFixture("s01-clean.txt");
     const { parsed } = await callAndValidate({});
     expect(parsed.clean).toBe(true);
-    expect(parsed.staged).toEqual([]);
-    expect(parsed.modified).toEqual([]);
-    expect(parsed.untracked).toEqual([]);
+    expect(parsed.staged).toBeUndefined();
+    expect(parsed.modified).toBeUndefined();
+    expect(parsed.untracked).toBeUndefined();
     expect(parsed.branch).toBe("main");
   });
 
   it("S2 [recorded] staged added file", async () => {
     mockGitWithFixture("s02-staged-added.txt");
     const { parsed } = await callAndValidate({});
-    expect(parsed.staged.length).toBe(1);
-    expect(parsed.staged[0].status).toBe("added");
-    expect(parsed.staged[0].file).toBe("new-file.ts");
+    expect(parsed.staged!.length).toBe(1);
+    expect(parsed.staged![0].status).toBe("added");
+    expect(parsed.staged![0].file).toBe("new-file.ts");
     expect(parsed.clean).toBe(false);
   });
 
   it("S3 [recorded] staged modified file", async () => {
     mockGitWithFixture("s03-staged-modified.txt");
     const { parsed } = await callAndValidate({});
-    expect(parsed.staged.length).toBe(1);
-    expect(parsed.staged[0].status).toBe("modified");
-    expect(parsed.staged[0].file).toBe("src-index.ts");
+    expect(parsed.staged!.length).toBe(1);
+    expect(parsed.staged![0].status).toBe("modified");
+    expect(parsed.staged![0].file).toBe("src-index.ts");
   });
 
   it("S4 [recorded] staged deleted file", async () => {
     mockGitWithFixture("s04-staged-deleted.txt");
     const { parsed } = await callAndValidate({});
-    expect(parsed.staged.length).toBe(1);
-    expect(parsed.staged[0].status).toBe("deleted");
-    expect(parsed.staged[0].file).toBe("old-file.ts");
+    expect(parsed.staged!.length).toBe(1);
+    expect(parsed.staged![0].status).toBe("deleted");
+    expect(parsed.staged![0].file).toBe("old-file.ts");
   });
 
   it("S5 [recorded] staged rename with oldFile", async () => {
     mockGitWithFixture("s05-staged-rename.txt");
     const { parsed } = await callAndValidate({});
-    expect(parsed.staged.length).toBe(1);
-    expect(parsed.staged[0].status).toBe("renamed");
-    expect(parsed.staged[0].file).toBe("new-name.ts");
-    expect(parsed.staged[0].oldFile).toBe("old-name.ts");
+    expect(parsed.staged!.length).toBe(1);
+    expect(parsed.staged![0].status).toBe("renamed");
+    expect(parsed.staged![0].file).toBe("new-name.ts");
+    expect(parsed.staged![0].oldFile).toBe("old-name.ts");
   });
 
   it("S6 [recorded] worktree modified", async () => {
     mockGitWithFixture("s06-wt-modified.txt");
     const { parsed } = await callAndValidate({});
     expect(parsed.modified).toEqual(["src-index.ts"]);
-    expect(parsed.staged).toEqual([]);
+    expect(parsed.staged).toBeUndefined();
   });
 
   it("S7 [recorded] worktree deleted", async () => {

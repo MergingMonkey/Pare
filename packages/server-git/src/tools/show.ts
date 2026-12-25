@@ -102,9 +102,13 @@ export function registerShowTool(server: McpServer) {
           throw new Error(`git show failed for ${blobRef}: ${result.stderr}`);
         }
         const content = result.stdout;
+        const isBinary = content.includes("\0");
         const sizeResult = await git(["cat-file", "-s", blobRef], cwd);
         const objectSize =
           sizeResult.exitCode === 0 ? parseInt(sizeResult.stdout.trim(), 10) : undefined;
+        // Detect symlink blobs (tree mode 120000); content is the target path.
+        const treeResult = await git(["ls-tree", commitRef, "--", file], cwd);
+        const isSymlink = treeResult?.exitCode === 0 && treeResult.stdout.startsWith("120000 ");
 
         const show: GitShow = {
           objectType: "blob",
@@ -112,6 +116,8 @@ export function registerShowTool(server: McpServer) {
           ...(Number.isFinite(objectSize) ? { objectSize } : {}),
           file,
           fileContent: content,
+          ...(isBinary ? { binary: true } : {}),
+          ...(isSymlink ? { isSymlink: true } : {}),
           message: `blob ${blobRef}`,
         };
         return compactDualOutput(
@@ -121,6 +127,8 @@ export function registerShowTool(server: McpServer) {
           compactShowMap,
           formatShowCompact,
           compact === false,
+          GitShowSchema,
+          { alwaysCompact: true },
         );
       }
 
@@ -153,6 +161,8 @@ export function registerShowTool(server: McpServer) {
           compactShowMap,
           formatShowCompact,
           compact === false,
+          GitShowSchema,
+          { alwaysCompact: true },
         );
       }
 
@@ -189,6 +199,8 @@ export function registerShowTool(server: McpServer) {
         compactShowMap,
         formatShowCompact,
         compact === false,
+        GitShowSchema,
+        { alwaysCompact: true },
       );
     },
   );

@@ -100,7 +100,7 @@ describe("@paretools/git worktree cwd resolution (#876)", () => {
     // It reads the launch dir (main repo), NOT the dirty worktree. This is the
     // documented behavior callers must account for by passing `path`.
     expect(sc.branch).toBe("main-branch");
-    expect(sc.untracked).not.toContain("dirty.txt");
+    expect((sc.untracked as string[] | undefined) ?? []).not.toContain("dirty.txt");
   });
 
   it("checkout with explicit path creates the branch in the worktree and leaves the main repo untouched", async () => {
