@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { expectToolOutputMatchesSchema } from "@paretools/shared/testing";
 import {
   compactLogMap,
   formatLogCompact,
@@ -23,32 +24,39 @@ import {
   compactWorktreeListMap,
   formatWorktreeListCompact,
 } from "../src/lib/formatters.js";
-import type { GitLog, GitDiff, GitShow } from "../src/schemas/index.js";
-import type {
-  GitBranchFull,
-  GitTagFull,
-  GitStashListFull,
-  GitRemoteFull,
-  GitBlameFull,
-  GitLogGraphFull,
-  GitReflogFull,
-  GitWorktreeListFull,
+import {
+  GitLogSchema,
+  GitDiffSchema,
+  GitBranchSchema,
+  GitBlameSchema,
+  type GitLogFull,
+  type GitDiffFull,
+  type GitShow,
+  type GitBranchFull,
+  type GitTagFull,
+  type GitStashListFull,
+  type GitRemoteFull,
+  type GitBlameFull,
+  type GitLogGraphFull,
+  type GitReflogFull,
+  type GitWorktreeListFull,
 } from "../src/schemas/index.js";
 
 describe("compactLogMap", () => {
-  it("keeps only hashShort, message, and refs", () => {
-    const log: GitLog = {
+  it("emits compact string array with hashShort, message, and optional refs", () => {
+    const log: GitLogFull = {
       commits: [
         {
-          hash: "abc123full",
-          hashShort: "abc1234",
+          hash: "abc1234567890abcdef1234567890abcdef12345",
+          hashShort: "abc12345",
           author: "Jane <j@e.com>",
           date: "2h ago",
           message: "Fix bug",
+          body: "Extra body details",
           refs: "HEAD -> main",
         },
         {
-          hash: "def456full",
+          hash: "def4567890abcdef1234567890abcdef12345678",
           hashShort: "def5678",
           author: "John <j@e.com>",
           date: "1d ago",
@@ -59,27 +67,18 @@ describe("compactLogMap", () => {
 
     const compact = compactLogMap(log);
 
-    expect(compact.commits).toHaveLength(2);
-    expect(compact.commits[0]).toEqual({
-      hashShort: "abc1234",
-      message: "Fix bug",
-      refs: "HEAD -> main",
-    });
-    expect(compact.commits[1]).toEqual({ hashShort: "def5678", message: "Add feature" });
-    // Verify dropped fields are not present
-    expect(compact.commits[0]).not.toHaveProperty("hash");
-    expect(compact.commits[0]).not.toHaveProperty("author");
-    expect(compact.commits[0]).not.toHaveProperty("date");
+    expect(compact.commits).toEqual(["abc12345 Fix bug (HEAD -> main)", "def5678 Add feature"]);
+    // Keeps git's %h as-is (does not truncate >7 char unambiguous hashes)
+    expect(compact.commits[0].startsWith("abc12345 ")).toBe(true);
+    expectToolOutputMatchesSchema(GitLogSchema, compact);
+    expectToolOutputMatchesSchema(GitLogSchema, log);
   });
 });
 
 describe("formatLogCompact", () => {
   it("formats compact log entries", () => {
     const compact = {
-      commits: [
-        { hashShort: "abc1234", message: "Fix bug", refs: "HEAD -> main" },
-        { hashShort: "def5678", message: "Add feature" },
-      ],
+      commits: ["abc1234 Fix bug (HEAD -> main)", "def5678 Add feature"],
     };
     const output = formatLogCompact(compact);
 
@@ -88,8 +87,8 @@ describe("formatLogCompact", () => {
 });
 
 describe("compactDiffMap", () => {
-  it("keeps only file, status, additions, deletions, and totalFiles", () => {
-    const diff: GitDiff = {
+  it("emits compact strings preserving status letter, rename arrow, and [binary] flag", () => {
+    const diff: GitDiffFull = {
       files: [
         {
           file: "src/a.ts",
@@ -99,46 +98,62 @@ describe("compactDiffMap", () => {
           chunks: [{ header: "@@-1,5 +1,7@@", lines: "+added\n-removed" }],
         },
         { file: "src/b.ts", status: "added", additions: 25, deletions: 0 },
+        { file: "src/old.ts", status: "deleted", additions: 0, deletions: 12 },
+        {
+          file: "src/new-name.ts",
+          oldFile: "src/old-name.ts",
+          status: "renamed",
+          additions: 2,
+          deletions: 1,
+        },
+        {
+          file: "src/copy.ts",
+          oldFile: "src/orig.ts",
+          status: "copied",
+          additions: 0,
+          deletions: 0,
+        },
+        {
+          file: "assets/logo.png",
+          status: "modified",
+          additions: 0,
+          deletions: 0,
+          binary: true,
+        },
       ],
     };
 
     const compact = compactDiffMap(diff);
 
-    expect(compact.files).toHaveLength(2);
-    expect(compact.files[0]).toEqual({
-      file: "src/a.ts",
-      status: "modified",
-      additions: 10,
-      deletions: 3,
-    });
-    expect(compact.files[1]).toEqual({
-      file: "src/b.ts",
-      status: "added",
-      additions: 25,
-      deletions: 0,
-    });
-    // Verify dropped fields
-    expect(compact).not.toHaveProperty("totalAdditions");
-    expect(compact).not.toHaveProperty("totalDeletions");
-    expect(compact.files[0]).not.toHaveProperty("chunks");
+    expect(compact.files).toEqual([
+      "M +10 -3 src/a.ts",
+      "A +25 -0 src/b.ts",
+      "D +0 -12 src/old.ts",
+      "R +2 -1 src/old-name.ts -> src/new-name.ts",
+      "C +0 -0 src/orig.ts -> src/copy.ts",
+      "M +0 -0 assets/logo.png [binary]",
+    ]);
+    expectToolOutputMatchesSchema(GitDiffSchema, compact);
+    expectToolOutputMatchesSchema(GitDiffSchema, diff);
   });
 });
 
 describe("formatDiffCompact", () => {
   it("formats compact diff", () => {
     const compact = {
-      files: [
-        { file: "src/a.ts", status: "modified" as const, additions: 10, deletions: 3 },
-        { file: "src/b.ts", status: "added" as const, additions: 25, deletions: 0 },
-      ],
+      files: ["M +10 -3 src/a.ts", "A +25 -0 src/b.ts"],
     };
     const output = formatDiffCompact(compact);
 
     expect(output).toContain("2 files changed");
-    expect(output).toContain("src/a.ts +10 -3");
-    expect(output).toContain("src/b.ts +25 -0");
+    expect(output).toContain("M +10 -3 src/a.ts");
+    expect(output).toContain("A +25 -0 src/b.ts");
     // Should NOT contain aggregate totals
     expect(output).not.toMatch(/\+35/);
+  });
+
+  it("formats empty compact diff", () => {
+    expect(formatDiffCompact({ files: [] })).toBe("0 files changed");
   });
 });
 
@@ -157,6 +172,8 @@ describe("compactBranchMap", () => {
 
     expect(compact.current).toBe("main");
     expect(compact.branches).toEqual(["dev", "main", "feature/auth"]);
+    expectToolOutputMatchesSchema(GitBranchSchema, compact);
+    expectToolOutputMatchesSchema(GitBranchSchema, branches);
   });
 });
 
@@ -381,23 +398,26 @@ describe("formatRemoteCompact", () => {
 });
 
 describe("compactBlameMap", () => {
-  it("drops author, date, and content — keeps only hash and line numbers", () => {
+  it("drops email/content, shortens hash (>=8 chars), keeps author + YYYY-MM-DD date, and compresses line ranges", () => {
     const blame: GitBlameFull = {
       commits: [
         {
-          hash: "abc12345",
+          hash: "abc1234567890abcdef1234567890abcdef12345",
           author: "John Doe",
+          email: "john@example.com",
           date: "2024-01-15T10:30:00.000Z",
           lines: [
             { lineNumber: 1, content: "const x = 1;" },
-            { lineNumber: 3, content: "const z = 3;" },
+            { lineNumber: 2, content: "const a = 1;" },
+            { lineNumber: 3, content: "const b = 1;" },
+            { lineNumber: 7, content: "const z = 3;" },
           ],
         },
         {
-          hash: "def67890",
+          hash: "def678901234567890abcdef1234567890abcdef",
           author: "Jane Smith",
           date: "2024-01-16T11:00:00.000Z",
-          lines: [{ lineNumber: 2, content: "const y = 2;" }],
+          lines: [{ lineNumber: 4, content: "const y = 2;" }],
         },
       ],
       file: "src/index.ts",
@@ -406,34 +426,73 @@ describe("compactBlameMap", () => {
     const compact = compactBlameMap(blame);
 
     expect(compact.file).toBe("src/index.ts");
-    expect(compact.commits).toHaveLength(2);
-    expect(compact.commits[0]).toEqual({ hash: "abc12345", lines: [1, 3] });
-    expect(compact.commits[1]).toEqual({ hash: "def67890", lines: [2] });
+    expect(compact.commits).toEqual([
+      { hash: "abc12345", author: "John Doe", date: "2024-01-15", lines: "1-3,7" },
+      { hash: "def67890", author: "Jane Smith", date: "2024-01-16", lines: "4" },
+    ]);
+    expect(compact.commits[0]).not.toHaveProperty("email");
+    expectToolOutputMatchesSchema(GitBlameSchema, compact);
+    expectToolOutputMatchesSchema(GitBlameSchema, blame);
+  });
+
+  it("widens short hash prefix when two distinct commits collide at 8 chars", () => {
+    const blame: GitBlameFull = {
+      commits: [
+        {
+          hash: "abcdef12aaa00000000000000000000000000000",
+          author: "Alice",
+          date: "2024-02-01T00:00:00.000Z",
+          lines: [{ lineNumber: 1, content: "a" }],
+        },
+        {
+          hash: "abcdef12bbb00000000000000000000000000000",
+          author: "Bob",
+          date: "2024-02-02T00:00:00.000Z",
+          lines: [{ lineNumber: 2, content: "b" }],
+        },
+        {
+          hash: "0000000000000000000000000000000000000000",
+          author: "Not Committed Yet",
+          date: "2024-02-03T00:00:00.000Z",
+          lines: [{ lineNumber: 3, content: "c" }],
+        },
+      ],
+      file: "src/collide.ts",
+    };
+
+    const compact = compactBlameMap(blame);
+
+    expect(compact.commits[0].hash).toBe("abcdef12a");
+    expect(compact.commits[1].hash).toBe("abcdef12b");
+    expect(compact.commits[2].hash).toBe("00000000");
+    expectToolOutputMatchesSchema(GitBlameSchema, compact);
   });
 });
 
 describe("formatBlameCompact", () => {
-  it("formats compact blame with compressed line ranges", () => {
+  it("formats compact blame with hash, author, date, and compressed line ranges", () => {
     const compact = {
       commits: [
-        { hash: "abc12345", lines: [1, 2, 3, 7, 9, 10] },
-        { hash: "def67890", lines: [4, 5, 6, 8] },
+        { hash: "abc12345", author: "John Doe", date: "2024-01-15", lines: "1-3,7,9-10" },
+        { hash: "def67890", author: "Jane Smith", date: "2024-01-16", lines: "4-6,8" },
       ],
       file: "src/index.ts",
     };
     const output = formatBlameCompact(compact);
 
-    expect(output).toBe("abc12345: lines 1-3, 7, 9-10\ndef67890: lines 4-6, 8");
+    expect(output).toBe(
+      "abc12345 (John Doe 2024-01-15): lines 1-3,7,9-10\ndef67890 (Jane Smith 2024-01-16): lines 4-6,8",
+    );
   });
 
   it("formats single line per commit", () => {
     const compact = {
-      commits: [{ hash: "abc12345", lines: [42] }],
+      commits: [{ hash: "abc12345", author: "John Doe", date: "2024-01-15", lines: "42" }],
       file: "src/index.ts",
     };
     const output = formatBlameCompact(compact);
 
-    expect(output).toBe("abc12345: lines 42");
+    expect(output).toBe("abc12345 (John Doe 2024-01-15): lines 42");
   });
 
   it("formats empty blame", () => {

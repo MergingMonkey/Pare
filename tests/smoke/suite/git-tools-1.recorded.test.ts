@@ -142,8 +142,7 @@ describe("Recorded: git.diff", () => {
     mockGit(loadFixture("diff", "s01-unstaged.txt"));
     const { parsed } = await callAndValidate({});
     expect(parsed.files.length).toBeGreaterThanOrEqual(1);
-    expect(parsed.files[0].file).toBe("src/index.ts");
-    expect(parsed.files[0].additions).toBeGreaterThanOrEqual(1);
+    expect(parsed.files[0]).toMatch(/^[AMDRC] \+[1-9]\d* -\d+ src\/index\.ts/);
   });
 
   it("S2 [recorded] staged changes", async () => {
@@ -168,7 +167,7 @@ describe("Recorded: git.diff", () => {
     mockGit(loadFixture("diff", "s08-single-file.txt"));
     const { parsed } = await callAndValidate({ file: "src/helper.ts" });
     expect(parsed.files.length).toBe(1);
-    expect(parsed.files[0].file).toBe("src/helper.ts");
+    expect(parsed.files[0]).toMatch(/^[AMDRC] \+\d+ -\d+ src\/helper\.ts/);
   });
 
   it("S10 [recorded] full patch mode (atomic)", async () => {

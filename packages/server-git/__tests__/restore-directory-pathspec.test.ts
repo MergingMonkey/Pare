@@ -287,7 +287,7 @@ describe("directory pathspecs against a real repo (#1068)", () => {
   it("diff with a directory pathspec reports every changed file underneath", async () => {
     dirtySite();
 
-    const result = await diff({ path: repoDir, files: ["site"] });
+    const result = await diff({ path: repoDir, files: ["site"], compact: false });
     const files = (result.structuredContent.files as Array<{ file: string }>).map((f) => f.file);
 
     expect(files.sort()).toEqual(["site/about.html", "site/index.html", "site/lib/app.js"]);

@@ -145,6 +145,8 @@ export function registerBlameTool(server: McpServer) {
         compactBlameMap,
         formatBlameCompact,
         compact === false,
+        GitBlameSchema,
+        { alwaysCompact: true },
       );
     },
   );

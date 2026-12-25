@@ -1827,8 +1827,8 @@ describe("parseCommit — robust branch name regex (Gap #128)", () => {
   });
 });
 
-describe("parseLog — fullMessage (Gap #129)", () => {
-  it("includes fullMessage when body is present (NUL format)", () => {
+describe("parseLog — body (Gap #129, #13)", () => {
+  it("includes body without duplicating subject when body is present (NUL format)", () => {
     const NUL = "\x00";
     const SOH = "\x01";
     const stdout = `abc123${NUL}abc1234${NUL}Jane <j@e.com>${NUL}2h ago${NUL}${NUL}Fix bug${NUL}Detailed description of the fix.\nIncludes multiple lines.\n${SOH}`;
@@ -1836,12 +1836,13 @@ describe("parseLog — fullMessage (Gap #129)", () => {
     const result = parseLog(stdout);
 
     expect(result.commits[0].message).toBe("Fix bug");
-    expect(result.commits[0].fullMessage).toBe(
-      "Fix bug\n\nDetailed description of the fix.\nIncludes multiple lines.",
+    expect(result.commits[0].body).toBe(
+      "Detailed description of the fix.\nIncludes multiple lines.",
     );
+    expect(result.commits[0].fullMessage).toBeUndefined();
   });
 
-  it("omits fullMessage when body is empty (NUL format)", () => {
+  it("omits body when empty (NUL format)", () => {
     const NUL = "\x00";
     const SOH = "\x01";
     const stdout = `abc123${NUL}abc1234${NUL}Jane <j@e.com>${NUL}2h ago${NUL}${NUL}Simple commit${NUL}${SOH}`;
@@ -1849,6 +1850,7 @@ describe("parseLog — fullMessage (Gap #129)", () => {
     const result = parseLog(stdout);
 
     expect(result.commits[0].message).toBe("Simple commit");
+    expect(result.commits[0].body).toBeUndefined();
     expect(result.commits[0].fullMessage).toBeUndefined();
   });
 
@@ -1861,18 +1863,20 @@ describe("parseLog — fullMessage (Gap #129)", () => {
     ].join("\n");
 
     const result = parseLog(stdout);
-    expect(result.commits[0].fullMessage).toBe("First commit\n\nFirst body.");
-    expect(result.commits[1].fullMessage).toBeUndefined();
+    expect(result.commits[0].body).toBe("First body.");
+    expect(result.commits[0].fullMessage).toBeUndefined();
+    expect(result.commits[1].body).toBeUndefined();
     expect(result.commits[1].refs).toBe("main");
   });
 
-  it("still works with legacy @@ format (no fullMessage)", () => {
+  it("still works with legacy @@ format (no body or fullMessage)", () => {
     const DELIM = "@@";
     const stdout = `abc123${DELIM}abc1234${DELIM}Jane <j@e.com>${DELIM}2h ago${DELIM}${DELIM}Fix bug`;
 
     const result = parseLog(stdout);
 
     expect(result.commits[0].message).toBe("Fix bug");
+    expect(result.commits[0].body).toBeUndefined();
     expect(result.commits[0].fullMessage).toBeUndefined();
   });
 });

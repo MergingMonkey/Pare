@@ -27,8 +27,8 @@ import {
 } from "../src/lib/formatters.js";
 import type {
   GitStatus,
-  GitLog,
-  GitDiff,
+  GitLogFull,
+  GitDiffFull,
   GitBranchFull,
   GitShow,
   GitAdd,
@@ -89,7 +89,7 @@ describe("formatStatus", () => {
 
 describe("formatLog", () => {
   it("formats commit entries", () => {
-    const log: GitLog = {
+    const log: GitLogFull = {
       commits: [
         {
           hash: "abc123",
@@ -116,7 +116,7 @@ describe("formatLog", () => {
 
 describe("formatDiff", () => {
   it("formats diff summary and file list", () => {
-    const diff: GitDiff = {
+    const diff: GitDiffFull = {
       files: [
         { file: "src/a.ts", status: "modified", additions: 10, deletions: 3 },
         { file: "src/b.ts", status: "added", additions: 25, deletions: 0 },
@@ -257,14 +257,14 @@ describe("formatShowBlob", () => {
 
 describe("formatLog (expanded)", () => {
   it("formats empty log", () => {
-    const log: GitLog = { commits: [] };
+    const log: GitLogFull = { commits: [] };
     const output = formatLog(log);
 
     expect(output).toBe("");
   });
 
   it("formats single commit", () => {
-    const log: GitLog = {
+    const log: GitLogFull = {
       commits: [
         {
           hash: "abc123",
@@ -281,7 +281,7 @@ describe("formatLog (expanded)", () => {
   });
 
   it("formats commits with refs", () => {
-    const log: GitLog = {
+    const log: GitLogFull = {
       commits: [
         {
           hash: "aaa111",
@@ -307,7 +307,7 @@ describe("formatLog (expanded)", () => {
       date: `${i}d ago`,
       message: `Commit message ${i}`,
     }));
-    const log: GitLog = { commits };
+    const log: GitLogFull = { commits };
     const output = formatLog(log);
     const lines = output.split("\n").filter(Boolean);
 
@@ -317,7 +317,7 @@ describe("formatLog (expanded)", () => {
   });
 
   it("formats commit with special characters in message", () => {
-    const log: GitLog = {
+    const log: GitLogFull = {
       commits: [
         {
           hash: "xyz789",
@@ -334,7 +334,7 @@ describe("formatLog (expanded)", () => {
   });
 
   it("includes full author <email> in formatted output", () => {
-    const log: GitLog = {
+    const log: GitLogFull = {
       commits: [
         {
           hash: "abc123",
@@ -351,7 +351,7 @@ describe("formatLog (expanded)", () => {
   });
 
   it("handles author without email in formatted output", () => {
-    const log: GitLog = {
+    const log: GitLogFull = {
       commits: [
         {
           hash: "def456",
@@ -370,7 +370,7 @@ describe("formatLog (expanded)", () => {
 
 describe("formatDiff (expanded)", () => {
   it("formats empty diff", () => {
-    const diff: GitDiff = {
+    const diff: GitDiffFull = {
       files: [],
     };
     const output = formatDiff(diff);
@@ -379,7 +379,7 @@ describe("formatDiff (expanded)", () => {
   });
 
   it("formats diff with binary file (0/0)", () => {
-    const diff: GitDiff = {
+    const diff: GitDiffFull = {
       files: [{ file: "image.png", status: "modified", additions: 0, deletions: 0 }],
     };
     const output = formatDiff(diff);
@@ -395,7 +395,7 @@ describe("formatDiff (expanded)", () => {
       additions: i * 10,
       deletions: i * 5,
     }));
-    const diff: GitDiff = {
+    const diff: GitDiffFull = {
       files,
     };
     const output = formatDiff(diff);
@@ -407,7 +407,7 @@ describe("formatDiff (expanded)", () => {
   });
 
   it("formats diff with renamed file", () => {
-    const diff: GitDiff = {
+    const diff: GitDiffFull = {
       files: [{ file: "{old => new}/index.ts", status: "renamed", additions: 3, deletions: 1 }],
     };
     const output = formatDiff(diff);
@@ -416,7 +416,7 @@ describe("formatDiff (expanded)", () => {
   });
 
   it("formats diff with only additions", () => {
-    const diff: GitDiff = {
+    const diff: GitDiffFull = {
       files: [{ file: "src/new.ts", status: "added", additions: 50, deletions: 0 }],
     };
     const output = formatDiff(diff);
@@ -426,13 +426,45 @@ describe("formatDiff (expanded)", () => {
   });
 
   it("formats diff with only deletions", () => {
-    const diff: GitDiff = {
+    const diff: GitDiffFull = {
       files: [{ file: "src/old.ts", status: "deleted", additions: 0, deletions: 100 }],
     };
     const output = formatDiff(diff);
 
     expect(output).toContain("1 files changed, +0 -100");
     expect(output).toContain("src/old.ts +0 -100");
+  });
+
+  it("formats diff with binary, omitted lockfile, and truncated patch notices", () => {
+    const diff: GitDiffFull = {
+      files: [
+        { file: "logo.png", status: "modified", additions: 0, deletions: 0, binary: true },
+        {
+          file: "pnpm-lock.yaml",
+          status: "modified",
+          additions: 120,
+          deletions: 80,
+          patchOmitted: true,
+          patchOmittedReason: "lockfile",
+        },
+        {
+          file: "src/huge.ts",
+          status: "modified",
+          additions: 900,
+          deletions: 10,
+          patchTruncated: true,
+        },
+      ],
+      omittedLockfiles: 1,
+      chunksTruncated: true,
+    };
+    const output = formatDiff(diff);
+
+    expect(output).toContain("logo.png +0 -0 [binary]");
+    expect(output).toContain("pnpm-lock.yaml +120 -80 [patch omitted: lockfile]");
+    expect(output).toContain("src/huge.ts +900 -10 [patch truncated]");
+    expect(output).toContain("1 lockfile/generated patch(es) omitted");
+    expect(output).toContain("Patch output truncated to fit budget");
   });
 });
 

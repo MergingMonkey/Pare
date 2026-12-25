@@ -176,6 +176,8 @@ export function registerLogTool(server: McpServer) {
         compactLogMap,
         formatLogCompact,
         compact === false,
+        GitLogSchema,
+        { alwaysCompact: true },
       );
     },
   );

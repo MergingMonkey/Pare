@@ -289,6 +289,8 @@ export function registerBranchTool(server: McpServer) {
         compactBranchMap,
         formatBranchCompact,
         compact === false || !!mergedInto,
+        GitBranchSchema,
+        { alwaysCompact: true },
       );
     },
   );
