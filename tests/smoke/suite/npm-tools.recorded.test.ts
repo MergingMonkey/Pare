@@ -16,6 +16,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { readFileSync } from "fs";
 import { resolve } from "path";
+import { expectToolOutputMatchesSchema } from "../../../packages/shared/src/testing.js";
 import {
   NpmAuditSchema,
   NpmListSchema,
@@ -170,9 +171,11 @@ describe("Recorded: npm.outdated", () => {
 
   it("S1 [recorded] some outdated — exit code 1", async () => {
     mockRunPm("outdated/s01-some-outdated.txt", "", 1);
-    const { parsed } = await callAndValidate({});
+    const { result, parsed } = await callAndValidate({});
+    expectToolOutputMatchesSchema(NpmOutdatedSchema, result.structuredContent);
+    expect(parsed.count).toBeGreaterThanOrEqual(3);
     expect(parsed.packages.length).toBeGreaterThanOrEqual(1);
-    const names = parsed.packages.map((p) => p.name);
+    const names = parsed.packages.map((p) => (typeof p === "string" ? p.split(":")[0] : p.name));
     expect(names).toContain("typescript");
     expect(names).toContain("eslint");
     expect(names).toContain("lodash");
