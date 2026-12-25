@@ -4,12 +4,13 @@ import {
   dualOutput,
   assertNoFlagInjection,
   INPUT_LIMITS,
+  compactInput,
   projectPathInput,
 } from "@paretools/shared";
 import { runPm } from "../lib/npm-runner.js";
 import { detectPackageManager } from "../lib/detect-pm.js";
 import { parseOutdatedJson, parseYarnOutdatedJson } from "../lib/parsers.js";
-import { formatOutdated } from "../lib/formatters.js";
+import { formatOutdated, compactOutdatedMap } from "../lib/formatters.js";
 import { NpmOutdatedSchema } from "../schemas/index.js";
 import { packageManagerInput, filterInput } from "../lib/pm-input.js";
 
@@ -64,6 +65,7 @@ export function registerOutdatedTool(server: McpServer) {
           .boolean()
           .optional()
           .describe("Check only dev dependencies (maps to --dev for pnpm)"),
+        compact: compactInput,
         packageManager: packageManagerInput,
         filter: filterInput,
       },
@@ -79,6 +81,7 @@ export function registerOutdatedTool(server: McpServer) {
       long: showLong,
       compatible,
       devOnly,
+      compact,
       packageManager,
       filter,
     }) => {
@@ -128,7 +131,9 @@ export function registerOutdatedTool(server: McpServer) {
           `${pm} outdated failed: ${err instanceof Error ? err.message : String(err)}`,
         );
       }
-      return dualOutput({ ...outdated, packageManager: pm }, formatOutdated);
+      const full = { ...outdated, packageManager: pm };
+      const outputData = compact !== false ? compactOutdatedMap(full) : full;
+      return dualOutput(outputData, formatOutdated);
     },
   );
 }

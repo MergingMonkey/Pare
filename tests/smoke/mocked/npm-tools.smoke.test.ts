@@ -8,7 +8,9 @@
  * Scenarios are inventoried in tests/smoke/scenarios/npm-tools.md.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { expectToolOutputMatchesSchema } from "../../../packages/shared/src/testing.js";
 import {
+  NpmAuditOutputSchema,
   NpmAuditSchema,
   NpmInfoSchema,
   NpmInitSchema,
@@ -309,6 +311,53 @@ describe("Smoke: npm.audit", () => {
     expect(parsed.vulnerabilities[0].severity).toBe("critical");
     // Schema validation already happened in callAndValidate
   });
+
+  it("S15 [P0] compact caps >20 findings keeping critical/high first and full summary (#17)", async () => {
+    const vulns: Record<string, unknown> = {};
+    for (let i = 0; i < 22; i++) {
+      vulns[`low-${i}`] = {
+        severity: "low",
+        via: [{ title: `Low ${i}`, url: `https://example.com/${i}` }],
+        fixAvailable: false,
+      };
+    }
+    vulns["crit-pkg"] = {
+      severity: "critical",
+      via: [{ title: "RCE", url: "https://example.com/rce", cwe: ["CWE-94"] }],
+      fixAvailable: true,
+    };
+    mockRunPm(JSON.stringify({ vulnerabilities: vulns }), "", 1);
+    const { result, parsed } = await callAndValidate({ path: "/tmp/project" });
+    expectToolOutputMatchesSchema(NpmAuditOutputSchema, result.structuredContent);
+    expect(parsed.vulnerabilities.length).toBe(20);
+    expect(parsed.vulnerabilities[0].name).toBe("crit-pkg");
+    expect(parsed.vulnerabilities[0].severity).toBe("critical");
+    expect(parsed.summary).toEqual({
+      total: 23,
+      critical: 1,
+      high: 0,
+      moderate: 0,
+      low: 22,
+      info: 0,
+    });
+    expect(parsed.vulnerabilitiesTruncated).toBe(true);
+    expect(parsed.omittedVulnerabilityCount).toBe(3);
+  });
+
+  it("S16 [P0] #1024 ENOLOCK returns structured PareError matching NpmAuditOutputSchema", async () => {
+    mockRunPm(
+      JSON.stringify({ error: { code: "ENOLOCK", summary: "requires a lockfile" } }),
+      "",
+      1,
+    );
+    const result = (await handler({ path: "/tmp/project" })) as {
+      isError?: boolean;
+      structuredContent: Record<string, unknown>;
+    };
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent.isError).toBe(true);
+    expectToolOutputMatchesSchema(NpmAuditOutputSchema, result.structuredContent);
+  });
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -440,6 +489,27 @@ describe("Smoke: npm.info", () => {
     expect(parsed.name).toBe("express");
     expect(parsed.keywords).toEqual(["web", "framework"]);
     expect(parsed.repository).toBeDefined();
+  });
+
+  it("S12 [P0] alwaysCompact drops verbose fields while preserving isDeprecated (#16)", async () => {
+    const infoJson = JSON.stringify({
+      name: "request",
+      version: "2.88.2",
+      description: "Deprecated HTTP client",
+      license: "Apache-2.0",
+      keywords: ["http", "deprecated"],
+      dependencies: { "aws-sign2": "~0.7.0" },
+      versions: ["1.0.0", "2.88.2"],
+      deprecated: "request has been deprecated",
+    });
+    mockRunPm(infoJson);
+    const { result, parsed } = await callAndValidate({ package: "request" });
+    expectToolOutputMatchesSchema(NpmInfoSchema, result.structuredContent);
+    expect(parsed.isDeprecated).toBe(true);
+    expect(parsed.keywords).toBeUndefined();
+    expect(parsed.dependencies).toBeUndefined();
+    expect(parsed.dependencyCount).toBe(1);
+    expect(parsed.versionCount).toBe(2);
   });
 });
 
@@ -961,6 +1031,28 @@ describe("Smoke: npm.list", () => {
     expect(parsed.problems).toBeDefined();
     expect(parsed.problems!.length).toBe(1);
   });
+
+  it("S16 [P0] alwaysCompact flattens nested deps and keeps problems (#16)", async () => {
+    const listJson = JSON.stringify({
+      name: "big-app",
+      version: "1.0.0",
+      dependencies: {
+        express: {
+          version: "4.18.2",
+          dependencies: {
+            "body-parser": { version: "1.20.1" },
+          },
+        },
+      },
+      problems: ["missing: foo@1.0.0, required by big-app@1.0.0"],
+    });
+    mockRunPm(listJson);
+    const { result, parsed } = await callAndValidate({ path: "/tmp/project", depth: 1 });
+    expectToolOutputMatchesSchema(NpmListSchema, result.structuredContent);
+    expect(parsed.dependencyCount).toBe(2);
+    expect(parsed.dependencies!.express.dependencies).toBeUndefined();
+    expect(parsed.problems).toEqual(["missing: foo@1.0.0, required by big-app@1.0.0"]);
+  });
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1059,7 +1151,7 @@ describe("Smoke: npm.nvm", () => {
     );
   });
 
-  it("S9 [P1] action: ls-remote", async () => {
+  it("S9 [P1] action: ls-remote (compact strings validate against NvmResultSchema)", async () => {
     const lsRemoteOutput = [
       "v20.0.0",
       "v20.1.0",
@@ -1068,31 +1160,24 @@ describe("Smoke: npm.nvm", () => {
       "v22.1.0",
     ].join("\n");
     mockRun(lsRemoteOutput);
-    // ls-remote returns NvmLsRemote not NvmResult, but the tool uses NvmResultSchema
-    // Actually checking the nvm tool: ls-remote returns via dualOutput with NvmLsRemote schema
-    // but the outputSchema is NvmResultSchema... let me check - the result won't validate
-    // against NvmResultSchema. The nvm tool actually uses different schemas per action but
-    // registers NvmResultSchema. For ls-remote it returns NvmLsRemote.
-    // Let's just test it doesn't throw and has structuredContent.
-    const result = await handler({ action: "ls-remote" });
-    expect(result).toHaveProperty("structuredContent");
-    const sc = result.structuredContent as { versions: unknown[] };
-    expect(sc.versions.length).toBeGreaterThan(0);
+    const { result, parsed } = await callAndValidate({ action: "ls-remote" });
+    expectToolOutputMatchesSchema(NvmResultSchema, result.structuredContent);
+    expect(parsed.versions!.length).toBeGreaterThan(0);
+    expect(parsed.versions).toContain("v20.11.1 (iron)");
   });
 
   it("S10 [P1] action: version", async () => {
     mockRun("v20.11.1\n");
-    const result = await handler({ action: "version", version: "20" });
-    expect(result).toHaveProperty("structuredContent");
-    const sc = result.structuredContent as { resolvedVersion: string };
-    expect(sc.resolvedVersion).toBe("v20.11.1");
+    const { result, parsed } = await callAndValidate({ action: "version", version: "20" });
+    expectToolOutputMatchesSchema(NvmResultSchema, result.structuredContent);
+    expect(parsed.resolvedVersion).toBe("v20.11.1");
   });
 
   it("S11 [P1] action: version without version param", async () => {
     await expect(handler({ action: "version" })).rejects.toThrow("'version' is required");
   });
 
-  it("S12 [P2] majorVersions: 2", async () => {
+  it("S12 [P2] majorVersions: 2 (compact: false keeps objects)", async () => {
     const lsRemoteOutput = [
       "v18.0.0",
       "v18.19.0   (LTS: Hydrogen)",
@@ -1102,10 +1187,15 @@ describe("Smoke: npm.nvm", () => {
       "v22.1.0",
     ].join("\n");
     mockRun(lsRemoteOutput);
-    const result = await handler({ action: "ls-remote", majorVersions: 2 });
-    const sc = result.structuredContent as { versions: Array<{ version: string }> };
+    const { result, parsed } = await callAndValidate({
+      action: "ls-remote",
+      majorVersions: 2,
+      compact: false,
+    });
+    expectToolOutputMatchesSchema(NvmResultSchema, result.structuredContent);
+    const versions = parsed.versions as Array<{ version: string }>;
     // Should only have v22 and v20 (last 2 major versions)
-    const majors = new Set(sc.versions.map((v) => v.version.match(/^v(\d+)/)?.[1]));
+    const majors = new Set(versions.map((v) => v.version.match(/^v(\d+)/)?.[1]));
     expect(majors.size).toBeLessThanOrEqual(2);
   });
 
@@ -1126,8 +1216,39 @@ describe("Smoke: npm.nvm", () => {
     mockRun("v20.11.1\n");
     mockRun("/home/.nvm/versions/node/v20.11.1/bin/node\n");
     mockRun("x64");
-    const { parsed } = await callAndValidate({ action: "current" });
+    const { result, parsed } = await callAndValidate({ action: "current" });
+    expectToolOutputMatchesSchema(NvmResultSchema, result.structuredContent);
     expect(parsed.current).toBeTruthy();
+  });
+
+  it("S15 [P0] action: exec truncates streams in compact mode and validates via AJV (#18)", async () => {
+    const longOut = Array.from({ length: 70 }, (_, i) => `exec-line-${i}`).join("\n");
+    mockRun(longOut, "", 0);
+    const { result, parsed } = await callAndValidate({
+      action: "exec",
+      version: "20.11.1",
+      command: "node",
+      args: ["-v"],
+    });
+    expectToolOutputMatchesSchema(NvmResultSchema, result.structuredContent);
+    expect(parsed.stdoutTruncated).toBe(true);
+    expect(parsed.stdoutTotalLines).toBe(70);
+    expect(parsed.stderr).toBeUndefined();
+    expect(parsed.success).toBe(true);
+  });
+
+  it("S16 [P0] action: exec compact: false keeps full stdout", async () => {
+    const longOut = Array.from({ length: 70 }, (_, i) => `exec-line-${i}`).join("\n");
+    mockRun(longOut, "", 0);
+    const { result, parsed } = await callAndValidate({
+      action: "exec",
+      version: "20.11.1",
+      command: "node",
+      compact: false,
+    });
+    expectToolOutputMatchesSchema(NvmResultSchema, result.structuredContent);
+    expect(parsed.stdoutTruncated).toBeUndefined();
+    expect(parsed.stdout).toBe(longOut);
   });
 });
 
@@ -1213,13 +1334,13 @@ describe("Smoke: npm.outdated", () => {
     ).rejects.toThrow();
   });
 
-  it("S8 [P1] outdated entry has current/wanted/latest", async () => {
+  it("S8 [P1] outdated entry has current/wanted/latest (compact: false)", async () => {
     const outdatedJson = JSON.stringify({
       lodash: { current: "4.17.20", wanted: "4.17.21", latest: "4.17.21" },
     });
     mockRunPm(outdatedJson, "", 1);
-    const { parsed } = await callAndValidate({ path: "/tmp/project" });
-    const entry = parsed.packages[0];
+    const { parsed } = await callAndValidate({ path: "/tmp/project", compact: false });
+    const entry = parsed.packages[0] as { current: string; wanted: string; latest: string };
     expect(entry.current).toBe("4.17.20");
     expect(entry.wanted).toBe("4.17.21");
     expect(entry.latest).toBe("4.17.21");
@@ -1242,7 +1363,7 @@ describe("Smoke: npm.outdated", () => {
     expect(args).toContain("lodash");
   });
 
-  it("S11 [P2] long: true", async () => {
+  it("S11 [P2] long: true (compact: false)", async () => {
     const outdatedJson = JSON.stringify({
       lodash: {
         current: "4.17.20",
@@ -1252,20 +1373,39 @@ describe("Smoke: npm.outdated", () => {
       },
     });
     mockRunPm(outdatedJson, "", 1);
-    const { parsed } = await callAndValidate({ path: "/tmp/project", long: true });
+    const { parsed } = await callAndValidate({ path: "/tmp/project", long: true, compact: false });
     const args = vi.mocked(runPm).mock.calls[0][1];
     expect(args).toContain("--long");
-    expect(parsed.packages[0].homepage).toBe("https://lodash.com");
+    expect((parsed.packages[0] as { homepage?: string }).homepage).toBe("https://lodash.com");
   });
 
-  it("S12 [P0] schema validation", async () => {
+  it("S12 [P0] schema validation (compact: false)", async () => {
     const outdatedJson = JSON.stringify({
       lodash: { current: "4.17.20", wanted: "4.17.21", latest: "4.17.21", type: "dependency" },
     });
     mockRunPm(outdatedJson, "", 1);
-    const { parsed } = await callAndValidate({ path: "/tmp/project" });
-    expect(parsed.packages[0].name).toBe("lodash");
-    expect(parsed.packages[0].type).toBe("dependency");
+    const { result, parsed } = await callAndValidate({ path: "/tmp/project", compact: false });
+    expectToolOutputMatchesSchema(NpmOutdatedSchema, result.structuredContent);
+    const entry = parsed.packages[0] as { name: string; type?: string };
+    expect(entry.name).toBe("lodash");
+    expect(entry.type).toBe("dependency");
+  });
+
+  it("S13 [P0] compact default emits string entries and count (#17)", async () => {
+    const outdatedJson = JSON.stringify({
+      lodash: {
+        current: "4.17.20",
+        wanted: "4.17.21",
+        latest: "4.17.21",
+        homepage: "https://lodash.com",
+        location: "node_modules/lodash",
+      },
+    });
+    mockRunPm(outdatedJson, "", 1);
+    const { result, parsed } = await callAndValidate({ path: "/tmp/project" });
+    expectToolOutputMatchesSchema(NpmOutdatedSchema, result.structuredContent);
+    expect(parsed.count).toBe(1);
+    expect(parsed.packages).toEqual(["lodash: 4.17.20 → 4.17.21 (4.17.21)"]);
   });
 });
 
@@ -1390,6 +1530,29 @@ describe("Smoke: npm.run", () => {
     expect(parsed.stdout).toBe("Build OK");
     expect(parsed.stderr).toBe("some warnings");
     expect(parsed.timedOut).toBe(false);
+  });
+
+  it("S15 [P0] compact truncates long stdout and omits empty stderr (#12)", async () => {
+    const longOut = Array.from({ length: 70 }, (_, i) => `build-line-${i}`).join("\n");
+    mockRunPm(longOut, "", 0);
+    const { result, parsed } = await callAndValidate({ path: "/tmp/project", script: "build" });
+    expectToolOutputMatchesSchema(NpmRunSchema, result.structuredContent);
+    expect(parsed.stdoutTruncated).toBe(true);
+    expect(parsed.stdoutTotalLines).toBe(70);
+    expect(parsed.stderr).toBeUndefined();
+  });
+
+  it("S16 [P0] compact: false preserves full untruncated stdout", async () => {
+    const longOut = Array.from({ length: 70 }, (_, i) => `build-line-${i}`).join("\n");
+    mockRunPm(longOut, "", 0);
+    const { result, parsed } = await callAndValidate({
+      path: "/tmp/project",
+      script: "build",
+      compact: false,
+    });
+    expectToolOutputMatchesSchema(NpmRunSchema, result.structuredContent);
+    expect(parsed.stdoutTruncated).toBeUndefined();
+    expect(parsed.stdout).toBe(longOut);
   });
 });
 
@@ -1520,6 +1683,29 @@ describe("Smoke: npm.search", () => {
     expect(parsed.packages[0].keywords).toEqual(["web"]);
     expect(parsed.packages[0].links).toBeDefined();
   });
+
+  it("S12 [P0] alwaysCompact drops verbose search fields (#16)", async () => {
+    const searchJson = JSON.stringify([
+      {
+        name: "express",
+        version: "4.18.2",
+        description: "Web framework",
+        author: { name: "TJ" },
+        date: "2026-01-01",
+        keywords: ["web"],
+        score: { final: 0.98 },
+        links: { npm: "https://npmjs.com/package/express" },
+      },
+    ]);
+    mockNpm(searchJson);
+    const { result, parsed } = await callAndValidate({ query: "express" });
+    expectToolOutputMatchesSchema(NpmSearchSchema, result.structuredContent);
+    expect(parsed.packages[0]).toEqual({
+      name: "express",
+      version: "4.18.2",
+      description: "Web framework",
+    });
+  });
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1636,5 +1822,24 @@ describe("Smoke: npm.test", () => {
     expect(typeof parsed.stderr).toBe("string");
     expect(parsed.testResults).toBeDefined();
     expect(parsed.testResults!.passed).toBe(10);
+  });
+
+  it("S13 [P0] parses testResults BEFORE byte-cap truncation (#12 security invariant)", async () => {
+    const hugeOutput = "x".repeat(9000) + "\nTests:  2 failed, 10 passed, 12 total";
+    mockRunPm(hugeOutput, "", 1);
+    const { result, parsed } = await callAndValidate({ path: "/tmp/project" });
+    expectToolOutputMatchesSchema(NpmTestSchema, result.structuredContent);
+    expect(parsed.stdoutTruncated).toBe(true);
+    expect(parsed.stderr).toBeUndefined();
+    expect(parsed.testResults).toEqual({ passed: 10, failed: 2, skipped: 0, total: 12 });
+  });
+
+  it("S14 [P0] compact: false preserves full untruncated stdout", async () => {
+    const hugeOutput = "x".repeat(9000) + "\nTests:  2 failed, 10 passed, 12 total";
+    mockRunPm(hugeOutput, "", 1);
+    const { result, parsed } = await callAndValidate({ path: "/tmp/project", compact: false });
+    expectToolOutputMatchesSchema(NpmTestSchema, result.structuredContent);
+    expect(parsed.stdoutTruncated).toBeUndefined();
+    expect(parsed.stdout).toBe(hugeOutput);
   });
 });

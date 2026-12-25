@@ -1,6 +1,30 @@
 import { describe, it, expect } from "vitest";
-import { compactListMap, formatListCompact, COMPACT_LIST_MAX_DEPS } from "../src/lib/formatters.js";
-import { NpmListSchema, type NpmList } from "../src/schemas/index.js";
+import {
+  compactListMap,
+  formatListCompact,
+  COMPACT_LIST_MAX_DEPS,
+  COMPACT_AUDIT_MAX_VULNS,
+  compactAuditMap,
+  formatAudit,
+  compactOutdatedMap,
+  formatOutdated,
+  compactRunMap,
+  formatRun,
+  compactTestMap,
+  formatTest,
+  compactNvmExecMap,
+  formatNvmExec,
+  compactNvmLsRemoteMap,
+  formatNvmLsRemote,
+  compactInfoMap,
+} from "../src/lib/formatters.js";
+import {
+  NpmListSchema,
+  type NpmList,
+  type NpmAudit,
+  type NpmOutdated,
+  type NpmInfo,
+} from "../src/schemas/index.js";
 
 describe("compactListMap", () => {
   it("keeps name, version, dependencyCount, and flattened top-level deps (#1022)", () => {
@@ -189,5 +213,218 @@ describe("formatListCompact", () => {
     expect(output).toContain("Problems (1):");
     expect(output).toContain("missing: lodash@^4.0.0");
     expect(output).toContain("... and 9 more top-level dependencies");
+  });
+});
+
+describe("compactAuditMap & formatAudit (#17)", () => {
+  it("computes full severity summary BEFORE sorting critical→high→moderate→low→info and capping", () => {
+    const lowVulns = Array.from({ length: COMPACT_AUDIT_MAX_VULNS }, (_, i) => ({
+      name: `low-${i}`,
+      severity: "low" as const,
+      title: `Low issue ${i}`,
+      url: `https://example.com/low-${i}`,
+      range: "<1.0.0",
+      fixAvailable: false,
+    }));
+    const data: NpmAudit = {
+      packageManager: "npm",
+      vulnerabilities: [
+        ...lowVulns,
+        {
+          name: "crit-pkg",
+          severity: "critical",
+          title: "Remote Code Execution",
+          url: "https://example.com/crit",
+          range: "*",
+          fixAvailable: true,
+          cve: "CVE-2026-9999",
+          cwe: ["CWE-94"],
+        },
+        {
+          name: "high-pkg",
+          severity: "high",
+          title: "Prototype Pollution",
+          fixAvailable: true,
+        },
+        {
+          name: "info-pkg",
+          severity: "info",
+          title: "Info note",
+          fixAvailable: false,
+        },
+      ],
+    };
+
+    const compact = compactAuditMap(data);
+
+    // Full counts across ALL 23 findings
+    expect(compact.summary).toEqual({
+      total: 23,
+      critical: 1,
+      high: 1,
+      moderate: 0,
+      low: 20,
+      info: 1,
+    });
+    expect(compact.vulnerabilities).toHaveLength(COMPACT_AUDIT_MAX_VULNS);
+    expect(compact.vulnerabilitiesTruncated).toBe(true);
+    expect(compact.omittedVulnerabilityCount).toBe(3);
+
+    // Critical and high MUST be kept first, never dropped behind low noise
+    expect(compact.vulnerabilities[0]).toEqual({
+      name: "crit-pkg",
+      severity: "critical",
+      fixAvailable: true,
+      cve: "CVE-2026-9999",
+    });
+    expect(compact.vulnerabilities[1]).toEqual({
+      name: "high-pkg",
+      severity: "high",
+      fixAvailable: true,
+    });
+    expect(compact.vulnerabilities[0]).not.toHaveProperty("title");
+    expect(compact.vulnerabilities[0]).not.toHaveProperty("url");
+    expect(compact.vulnerabilities[0]).not.toHaveProperty("cwe");
+
+    const text = formatAudit(compact);
+    expect(text).toContain("23 vulnerabilities (1 critical, 1 high, 0 moderate, 20 low, 1 info)");
+    expect(text).toContain("[critical] crit-pkg [CVE-2026-9999] (fix available)");
+    expect(text).toContain("... and 3 more vulnerabilities (compact: false for full list)");
+  });
+
+  it("handles zero vulnerabilities cleanly without truncation flags", () => {
+    const compact = compactAuditMap({ packageManager: "npm", vulnerabilities: [] });
+    expect(compact.summary).toEqual({
+      total: 0,
+      critical: 0,
+      high: 0,
+      moderate: 0,
+      low: 0,
+      info: 0,
+    });
+    expect(compact.vulnerabilitiesTruncated).toBeUndefined();
+    expect(compact.omittedVulnerabilityCount).toBeUndefined();
+    expect(formatAudit(compact)).toBe("No vulnerabilities found.");
+  });
+});
+
+describe("compactOutdatedMap & formatOutdated (#17)", () => {
+  it("emits compact strings with count and omits verbose fields", () => {
+    const data: NpmOutdated = {
+      packageManager: "npm",
+      packages: [
+        {
+          name: "lodash",
+          current: "4.17.20",
+          wanted: "4.17.21",
+          latest: "4.17.21",
+          location: "node_modules/lodash",
+          homepage: "https://lodash.com",
+          type: "dependencies",
+        },
+        {
+          name: "express",
+          current: "4.18.0",
+          wanted: "4.19.2",
+          latest: "5.0.0",
+        },
+      ],
+    };
+
+    const compact = compactOutdatedMap(data);
+    expect(compact.count).toBe(2);
+    expect(compact.packages).toEqual([
+      "lodash: 4.17.20 → 4.17.21 (4.17.21)",
+      "express: 4.18.0 → 4.19.2 (5.0.0)",
+    ]);
+    const text = formatOutdated(compact);
+    expect(text).toContain("2 outdated packages:");
+    expect(text).toContain("lodash: 4.17.20 → 4.17.21 (4.17.21)");
+    expect(text).not.toContain("https://lodash.com");
+  });
+});
+
+describe("compactRunMap / compactTestMap & truncation markers (#12)", () => {
+  it("omits empty streams and surfaces line-cap truncation notices", () => {
+    const longStdout = Array.from({ length: 65 }, (_, i) => `out-${i}`).join("\n");
+    const compact = compactRunMap({
+      packageManager: "npm",
+      exitCode: 0,
+      stdout: longStdout,
+      stderr: "",
+      success: true,
+      timedOut: false,
+    });
+    expect(compact.stderr).toBeUndefined();
+    expect(compact.stdoutTruncated).toBe(true);
+    expect(compact.stdoutTotalLines).toBe(65);
+
+    const text = formatRun(compact, "build", 1.2);
+    expect(text).toContain("65 total lines");
+    expect(text).toContain("compact:false");
+  });
+
+  it("preserves pre-truncation testResults even when byte cap cuts off the tail", () => {
+    const hugeStdout = "a".repeat(9000) + "\nTests:  3 failed, 7 passed, 10 total";
+    const compact = compactTestMap({
+      packageManager: "npm",
+      exitCode: 1,
+      stdout: hugeStdout,
+      stderr: "",
+      success: false,
+      timedOut: false,
+      testResults: { passed: 7, failed: 3, skipped: 0, total: 10 },
+    });
+    expect(compact.stdoutTruncated).toBe(true);
+    expect(compact.testResults).toEqual({ passed: 7, failed: 3, skipped: 0, total: 10 });
+    expect(compact.stderr).toBeUndefined();
+
+    const text = formatTest(compact, 2.0);
+    expect(text).toContain("Results: 7 passed, 3 failed, 0 skipped (10 total)");
+    expect(text).toContain("[stdout truncated");
+  });
+});
+
+describe("compactNvmLsRemoteMap / compactNvmExecMap (#18)", () => {
+  it("formats ls-remote entries as compact strings preserving LTS name", () => {
+    const compact = compactNvmLsRemoteMap({
+      versions: [{ version: "v20.19.0", lts: "iron" }, { version: "v22.14.0" }],
+    });
+    expect(compact.versions).toEqual(["v20.19.0 (iron)", "v22.14.0"]);
+    expect(formatNvmLsRemote(compact)).toContain("  v20.19.0 (iron)");
+    expect(formatNvmLsRemote(compact)).toContain("  v22.14.0");
+  });
+
+  it("truncates nvm exec streams while preserving version/exitCode/success", () => {
+    const longErr = Array.from({ length: 70 }, (_, i) => `err-${i}`).join("\n");
+    const compact = compactNvmExecMap({
+      version: "v20.19.0",
+      exitCode: 2,
+      stdout: "",
+      stderr: longErr,
+      success: false,
+    });
+    expect(compact.stdout).toBeUndefined();
+    expect(compact.stderrTruncated).toBe(true);
+    expect(compact.stderrTotalLines).toBe(70);
+    expect(compact.version).toBe("v20.19.0");
+    expect(compact.exitCode).toBe(2);
+    expect(compact.success).toBe(false);
+    expect(formatNvmExec(compact)).toContain("[stderr truncated: 70 total lines");
+  });
+});
+
+describe("compactInfoMap deprecation preservation (#16)", () => {
+  it("preserves isDeprecated: true in compact mode", () => {
+    const data: NpmInfo = {
+      name: "request",
+      version: "2.88.2",
+      description: "Simplified HTTP request client",
+      isDeprecated: true,
+      versions: ["1.0.0", "2.88.2"],
+    };
+    const compact = compactInfoMap(data);
+    expect(compact.isDeprecated).toBe(true);
+    expect(compact.versionCount).toBe(2);
   });
 });

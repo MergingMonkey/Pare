@@ -106,6 +106,8 @@ export function registerInfoTool(server: McpServer) {
         compactInfoMap,
         formatInfoCompact,
         compact === false,
+        NpmInfoSchema,
+        { alwaysCompact: true },
       );
     },
   );

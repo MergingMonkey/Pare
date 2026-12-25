@@ -6,12 +6,13 @@ import {
   classifyError,
   assertNoFlagInjection,
   INPUT_LIMITS,
+  compactInput,
   projectPathInput,
 } from "@paretools/shared";
 import { runPm } from "../lib/npm-runner.js";
 import { detectPackageManager } from "../lib/detect-pm.js";
 import { parseAuditJson, parsePnpmAuditJson, parseYarnAuditJson } from "../lib/parsers.js";
-import { formatAudit } from "../lib/formatters.js";
+import { formatAudit, compactAuditMap } from "../lib/formatters.js";
 import { NpmAuditOutputSchema } from "../schemas/index.js";
 import { packageManagerInput } from "../lib/pm-input.js";
 
@@ -66,6 +67,7 @@ export function registerAuditTool(server: McpServer) {
           .describe(
             "Audit from lockfile without requiring node_modules (maps to --package-lock-only for npm)",
           ),
+        compact: compactInput,
         packageManager: packageManagerInput,
       },
       outputSchema: NpmAuditOutputSchema,
@@ -79,6 +81,7 @@ export function registerAuditTool(server: McpServer) {
       fix,
       args,
       packageLockOnly,
+      compact,
       packageManager,
     }) => {
       const cwd = path || process.cwd();
@@ -137,7 +140,9 @@ export function registerAuditTool(server: McpServer) {
         return errorOutput(classifyError(result, `${pm} audit`));
       }
 
-      return dualOutput({ ...audit, packageManager: pm }, formatAudit);
+      const full = { ...audit, packageManager: pm };
+      const outputData = compact !== false ? compactAuditMap(full) : full;
+      return dualOutput(outputData, formatAudit);
     },
   );
 }

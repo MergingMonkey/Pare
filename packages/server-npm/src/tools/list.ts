@@ -155,6 +155,8 @@ export function registerListTool(server: McpServer) {
         compactListMap,
         formatListCompact,
         compact === false,
+        NpmListSchema,
+        { alwaysCompact: true },
       );
     },
   );

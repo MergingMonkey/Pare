@@ -4,13 +4,14 @@ import {
   dualOutput,
   assertNoFlagInjection,
   INPUT_LIMITS,
+  compactInput,
   projectPathInput,
   coerceJsonArray,
 } from "@paretools/shared";
 import { runPm } from "../lib/npm-runner.js";
 import { detectPackageManager } from "../lib/detect-pm.js";
 import { parseRunOutput } from "../lib/parsers.js";
-import { formatRun } from "../lib/formatters.js";
+import { formatRun, compactRunMap } from "../lib/formatters.js";
 import { NpmRunSchema } from "../schemas/index.js";
 import { packageManagerInput, filterInput } from "../lib/pm-input.js";
 
@@ -80,6 +81,7 @@ export function registerRunTool(server: McpServer) {
           .boolean()
           .optional()
           .describe("Stream output with package name prefixes (maps to --stream for pnpm)"),
+        compact: compactInput,
         packageManager: packageManagerInput,
         filter: filterInput,
       },
@@ -97,6 +99,7 @@ export function registerRunTool(server: McpServer) {
       silent,
       parallel,
       stream,
+      compact,
       packageManager,
       filter,
     }) => {
@@ -175,7 +178,9 @@ export function registerRunTool(server: McpServer) {
         duration,
         timedOut,
       );
-      return dualOutput({ ...data, packageManager: pm }, (d) => formatRun(d, script, duration));
+      const full = { ...data, packageManager: pm };
+      const output = compact !== false ? compactRunMap(full) : full;
+      return dualOutput(output, (d) => formatRun(d, script, duration));
     },
   );
 }

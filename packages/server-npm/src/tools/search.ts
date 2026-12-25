@@ -97,6 +97,8 @@ export function registerSearchTool(server: McpServer) {
         compactSearchMap,
         formatSearchCompact,
         compact === false,
+        NpmSearchSchema,
+        { alwaysCompact: true },
       );
     },
   );
