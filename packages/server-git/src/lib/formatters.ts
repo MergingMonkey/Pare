@@ -1,5 +1,7 @@
+import { truncateStream } from "@paretools/shared";
 import type {
   GitStatus,
+  GitStatusFull,
   GitLogFull,
   GitDiffFull,
   GitBranchMutation,
@@ -46,12 +48,12 @@ export function formatStatus(s: GitStatus): string {
     if (s.behind) tracking.push(`behind ${s.behind}`);
     if (tracking.length) parts[0] += ` [${tracking.join(", ")}]`;
   }
-  if (s.staged.length)
+  if (s.staged?.length)
     parts.push(`Staged: ${s.staged.map((f) => `${f.status[0]}:${f.file}`).join(", ")}`);
-  if (s.modified.length) parts.push(`Modified: ${s.modified.join(", ")}`);
-  if (s.deleted.length) parts.push(`Deleted: ${s.deleted.join(", ")}`);
-  if (s.untracked.length) parts.push(`Untracked: ${s.untracked.join(", ")}`);
-  if (s.conflicts.length) parts.push(`Conflicts: ${s.conflicts.join(", ")}`);
+  if (s.modified?.length) parts.push(`Modified: ${s.modified.join(", ")}`);
+  if (s.deleted?.length) parts.push(`Deleted: ${s.deleted.join(", ")}`);
+  if (s.untracked?.length) parts.push(`Untracked: ${s.untracked.join(", ")}`);
+  if (s.conflicts?.length) parts.push(`Conflicts: ${s.conflicts.join(", ")}`);
 
   return parts.join("\n");
 }
@@ -139,7 +141,21 @@ export function formatBranchMutation(m: GitBranchMutation): string {
 /** Formats a blob extraction result into a human-readable view with file header. */
 export function formatShowBlob(s: GitShow): string {
   const size = s.objectSize !== undefined ? ` (${s.objectSize} bytes)` : "";
-  const header = `── ${s.file ?? s.objectName ?? "blob"} @ ${s.objectName ?? "unknown"}${size} ──`;
+  const flags: string[] = [];
+  if (s.binary) flags.push("binary");
+  if (s.isSymlink) flags.push("symlink");
+  if (s.fileContentTruncated) {
+    flags.push(
+      s.fileContentTotalLines !== undefined
+        ? `truncated, ${s.fileContentTotalLines} lines`
+        : "truncated",
+    );
+  }
+  const flagStr = flags.length > 0 ? ` [${flags.join(", ")}]` : "";
+  const header = `── ${s.file ?? s.objectName ?? "blob"} @ ${s.objectName ?? "unknown"}${size}${flagStr} ──`;
+  if (s.binary && s.fileContent === undefined) {
+    return `${header}\nBinary file content omitted; pass compact: false to inspect raw output.`;
+  }
   return `${header}\n${s.fileContent ?? ""}`;
 }
 
@@ -340,6 +356,40 @@ export function formatBranchCompact(b: GitBranchCompact): string {
   return b.branches.map((name) => `${name === b.current ? "* " : "  "}${name}`).join("\n");
 }
 
+/** Compact status: omits empty file arrays and default porcelainVersion "v1"; always keeps `clean` and all non-empty state. */
+export interface GitStatusCompact {
+  [key: string]: unknown;
+  branch: string;
+  porcelainVersion?: "v2";
+  upstream?: string;
+  ahead?: number | null;
+  behind?: number | null;
+  staged?: GitStatusFull["staged"];
+  modified?: string[];
+  deleted?: string[];
+  untracked?: string[];
+  conflicts?: string[];
+  clean: boolean;
+}
+
+export function compactStatusMap(s: GitStatusFull): GitStatusCompact {
+  return {
+    branch: s.branch,
+    ...(s.porcelainVersion && s.porcelainVersion !== "v1"
+      ? { porcelainVersion: s.porcelainVersion }
+      : {}),
+    ...(s.upstream !== undefined ? { upstream: s.upstream } : {}),
+    ...(s.ahead !== undefined ? { ahead: s.ahead } : {}),
+    ...(s.behind !== undefined ? { behind: s.behind } : {}),
+    ...(s.staged.length > 0 ? { staged: s.staged } : {}),
+    ...(s.modified.length > 0 ? { modified: s.modified } : {}),
+    ...(s.deleted.length > 0 ? { deleted: s.deleted } : {}),
+    ...(s.untracked.length > 0 ? { untracked: s.untracked } : {}),
+    ...(s.conflicts.length > 0 ? { conflicts: s.conflicts } : {}),
+    clean: s.clean,
+  };
+}
+
 /** Compact show: hashShort + message + author + date, no diff. */
 export interface GitShowCompact {
   [key: string]: unknown;
@@ -352,6 +402,10 @@ export interface GitShowCompact {
   objectSize?: number;
   file?: string;
   fileContent?: string;
+  binary?: boolean;
+  isSymlink?: boolean;
+  fileContentTruncated?: boolean;
+  fileContentTotalLines?: number;
 }
 
 export function compactShowMap(s: GitShow): GitShowCompact {
@@ -360,14 +414,41 @@ export function compactShowMap(s: GitShow): GitShowCompact {
   // would drop that payload entirely — returning an empty hashShort and no
   // content — so preserve the object fields instead. (Gap #926)
   if (s.objectType && s.objectType !== "commit") {
-    return {
+    const base: GitShowCompact = {
       objectType: s.objectType,
-      message: s.message.split("\n")[0],
+      message: s.message,
       ...(s.objectName ? { objectName: s.objectName } : {}),
       ...(s.objectSize !== undefined ? { objectSize: s.objectSize } : {}),
       ...(s.file ? { file: s.file } : {}),
-      ...(s.fileContent !== undefined ? { fileContent: s.fileContent } : {}),
+      ...(s.binary ? { binary: true } : {}),
+      ...(s.isSymlink ? { isSymlink: true } : {}),
     };
+
+    if (s.binary) {
+      // Do not dump corrupt binary bytes in compact mode; caller can pass compact: false.
+      return base;
+    }
+
+    if (s.fileContent !== undefined) {
+      const truncated = truncateStream(s.fileContent);
+      base.fileContent = truncated.text;
+      if (truncated.truncated) {
+        base.fileContentTruncated = true;
+        base.fileContentTotalLines = truncated.totalLines;
+      }
+      return base;
+    }
+
+    // For tree/tag objects (no fileContent), preserve multi-line message bounded by truncateStream
+    // instead of truncating to the first line.
+    const truncatedMsg = truncateStream(s.message);
+    base.message = truncatedMsg.text;
+    if (truncatedMsg.truncated) {
+      base.fileContentTruncated = true;
+      base.fileContentTotalLines = truncatedMsg.totalLines;
+    }
+
+    return base;
   }
   return {
     hashShort: s.hashShort ?? (s.hash ?? "").slice(0, 7),
@@ -380,13 +461,27 @@ export function compactShowMap(s: GitShow): GitShowCompact {
 export function formatShowCompact(s: GitShowCompact): string {
   // Blob extraction: surface the file content (the whole point of the call).
   if (s.objectType && s.objectType !== "commit") {
-    if (s.fileContent !== undefined) {
-      const size = s.objectSize !== undefined ? ` (${s.objectSize} bytes)` : "";
-      const header = `── ${s.file ?? s.objectName ?? "blob"} @ ${s.objectName ?? "unknown"}${size} ──`;
-      return `${header}\n${s.fileContent}`;
+    const size = s.objectSize !== undefined ? ` (${s.objectSize} bytes)` : "";
+    const flags: string[] = [];
+    if (s.binary) flags.push("binary");
+    if (s.isSymlink) flags.push("symlink");
+    if (s.fileContentTruncated) {
+      flags.push(
+        s.fileContentTotalLines !== undefined
+          ? `truncated, ${s.fileContentTotalLines} lines`
+          : "truncated",
+      );
+    }
+    const flagStr = flags.length > 0 ? ` [${flags.join(", ")}]` : "";
+    if (s.binary || s.fileContent !== undefined) {
+      const header = `── ${s.file ?? s.objectName ?? "blob"} @ ${s.objectName ?? "unknown"}${size}${flagStr} ──`;
+      if (s.binary && s.fileContent === undefined) {
+        return `${header}\nBinary file content omitted; pass compact: false to inspect raw output.`;
+      }
+      return `${header}\n${s.fileContent ?? ""}`;
     }
     const name = s.objectName ? ` ${s.objectName}` : "";
-    return `${s.objectType}${name}\n${s.message}`;
+    return `${s.objectType}${name}${size}${flagStr}\n${s.message}`;
   }
   const parts = [`${s.hashShort ?? ""} ${s.message}`.trim()];
   if (s.author) parts.push(`Author: ${s.author}`);

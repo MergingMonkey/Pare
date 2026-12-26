@@ -1,9 +1,15 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { dualOutput, assertNoFlagInjection, INPUT_LIMITS, repoPathInput } from "@paretools/shared";
+import {
+  compactDualOutput,
+  compactInput,
+  assertNoFlagInjection,
+  INPUT_LIMITS,
+  repoPathInput,
+} from "@paretools/shared";
 import { git } from "../lib/git-runner.js";
 import { parseStatus, parseStatusV2 } from "../lib/parsers.js";
-import { formatStatus } from "../lib/formatters.js";
+import { formatStatus, compactStatusMap } from "../lib/formatters.js";
 import { GitStatusSchema } from "../schemas/index.js";
 
 /** Registers the `status` tool on the given MCP server. */
@@ -13,7 +19,7 @@ export function registerStatusTool(server: McpServer) {
     {
       title: "Git Status",
       description:
-        "Returns the working tree status as structured data (branch, staged, modified, untracked, conflicts).",
+        'Returns the working tree status as structured data. Compact mode (default) omits empty file arrays and default `porcelainVersion: "v1"` while always keeping `clean` and every non-empty array (including `conflicts`). Pass compact: false for the full schema with all 5 arrays.',
       annotations: { readOnlyHint: true },
       inputSchema: {
         path: repoPathInput,
@@ -51,6 +57,7 @@ export function registerStatusTool(server: McpServer) {
           .optional()
           .default("v1")
           .describe("Porcelain output version (--porcelain=v1|v2)"),
+        compact: compactInput,
       },
       outputSchema: GitStatusSchema,
     },
@@ -65,6 +72,7 @@ export function registerStatusTool(server: McpServer) {
       noLockIndex,
       showIgnored,
       porcelainVersion,
+      compact,
     }) => {
       const cwd = path || process.cwd();
       const porcelain = porcelainVersion || "v1";
@@ -94,17 +102,26 @@ export function registerStatusTool(server: McpServer) {
         throw new Error(`git status failed: ${result.stderr}`);
       }
 
-      if (porcelain === "v2") {
-        const status = parseStatusV2(result.stdout);
-        return dualOutput(status, formatStatus);
-      }
+      const status =
+        porcelain === "v2"
+          ? parseStatusV2(result.stdout)
+          : (() => {
+              const lines = result.stdout.split("\n").filter(Boolean);
+              const branchLine = lines.find((l) => l.startsWith("## ")) ?? "## unknown";
+              const fileLines = lines.filter((l) => !l.startsWith("## ")).join("\n");
+              return parseStatus(fileLines, branchLine);
+            })();
 
-      const lines = result.stdout.split("\n").filter(Boolean);
-      const branchLine = lines.find((l) => l.startsWith("## ")) ?? "## unknown";
-      const fileLines = lines.filter((l) => !l.startsWith("## ")).join("\n");
-
-      const status = parseStatus(fileLines, branchLine);
-      return dualOutput(status, formatStatus);
+      return compactDualOutput(
+        status,
+        result.stdout,
+        formatStatus,
+        compactStatusMap,
+        formatStatus,
+        compact === false,
+        GitStatusSchema,
+        { alwaysCompact: true },
+      );
     },
   );
 }

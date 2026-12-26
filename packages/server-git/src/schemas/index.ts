@@ -1,25 +1,47 @@
 import { z } from "zod";
 
-/** Zod schema for structured git status output including branch, staged, modified, and untracked files. */
+/** Zod schema for structured git status output including branch, staged, modified, and untracked files.
+ *  In compact mode (default), empty file arrays and default `porcelainVersion: "v1"` are omitted; `clean` is always emitted. */
 export const GitStatusSchema = z.object({
   branch: z.string(),
   porcelainVersion: z.enum(["v1", "v2"]).optional(),
   upstream: z.string().optional(),
   ahead: z.number().nullable().optional(),
   behind: z.number().nullable().optional(),
-  staged: z.array(
-    z.object({
-      file: z.string(),
-      status: z.enum(["added", "modified", "deleted", "renamed", "copied"]),
-      oldFile: z.string().optional(),
-    }),
-  ),
-  modified: z.array(z.string()),
-  deleted: z.array(z.string()),
-  untracked: z.array(z.string()),
-  conflicts: z.array(z.string()),
+  staged: z
+    .array(
+      z.object({
+        file: z.string(),
+        status: z.enum(["added", "modified", "deleted", "renamed", "copied"]),
+        oldFile: z.string().optional(),
+      }),
+    )
+    .optional(),
+  modified: z.array(z.string()).optional(),
+  deleted: z.array(z.string()).optional(),
+  untracked: z.array(z.string()).optional(),
+  conflicts: z.array(z.string()).optional(),
   clean: z.boolean(),
 });
+
+/** Full status data (always returned by parser, before compact projection). */
+export type GitStatusFull = {
+  branch: string;
+  porcelainVersion?: "v1" | "v2";
+  upstream?: string;
+  ahead?: number | null;
+  behind?: number | null;
+  staged: Array<{
+    file: string;
+    status: "added" | "modified" | "deleted" | "renamed" | "copied";
+    oldFile?: string;
+  }>;
+  modified: string[];
+  deleted: string[];
+  untracked: string[];
+  conflicts: string[];
+  clean: boolean;
+};
 
 export type GitStatus = z.infer<typeof GitStatusSchema>;
 
@@ -188,6 +210,14 @@ export const GitShowSchema = z.object({
   file: z.string().optional(),
   /** Raw file content at the given ref (only present for blob extraction). */
   fileContent: z.string().optional(),
+  /** True when the extracted blob contains binary bytes (e.g. NUL byte). */
+  binary: z.boolean().optional(),
+  /** True when the extracted path is a git symlink (mode 120000); `fileContent` is the link target. */
+  isSymlink: z.boolean().optional(),
+  /** True when `fileContent` was truncated to fit the compact output budget. */
+  fileContentTruncated: z.boolean().optional(),
+  /** Total line count of `fileContent` before compact truncation (present when truncated). */
+  fileContentTotalLines: z.number().optional(),
   diff: z
     .object({
       files: z.array(GitDiffFileSchema),

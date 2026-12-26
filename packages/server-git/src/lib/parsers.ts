@@ -1,5 +1,5 @@
 import type {
-  GitStatus,
+  GitStatusFull,
   GitLogFull,
   GitDiffFull,
   GitBranchFull,
@@ -31,7 +31,7 @@ import type {
   GitConfigEntry,
 } from "../schemas/index.js";
 
-const STATUS_MAP: Record<string, GitStatus["staged"][number]["status"]> = {
+const STATUS_MAP: Record<string, GitStatusFull["staged"][number]["status"]> = {
   A: "added",
   M: "modified",
   D: "deleted",
@@ -40,9 +40,9 @@ const STATUS_MAP: Record<string, GitStatus["staged"][number]["status"]> = {
 };
 
 /** Parses `git status --porcelain=v1` output into structured status data with branch, staged, modified, and untracked files. */
-export function parseStatus(stdout: string, branchLine: string): GitStatus {
+export function parseStatus(stdout: string, branchLine: string): GitStatusFull {
   const lines = stdout.split("\n").filter(Boolean);
-  const staged: GitStatus["staged"] = [];
+  const staged: GitStatusFull["staged"] = [];
   const modified: string[] = [];
   const deleted: string[] = [];
   const untracked: string[] = [];
@@ -98,9 +98,9 @@ export function parseStatus(stdout: string, branchLine: string): GitStatus {
 }
 
 /** Parses `git status --porcelain=v2 --branch` output into structured status data. */
-export function parseStatusV2(stdout: string): GitStatus {
+export function parseStatusV2(stdout: string): GitStatusFull {
   const lines = stdout.split("\n").filter(Boolean);
-  const staged: GitStatus["staged"] = [];
+  const staged: GitStatusFull["staged"] = [];
   const modified: string[] = [];
   const deleted: string[] = [];
   const untracked: string[] = [];
