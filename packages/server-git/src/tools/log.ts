@@ -19,7 +19,8 @@ export function registerLogTool(server: McpServer) {
     "log",
     {
       title: "Git Log",
-      description: "Returns commit history as structured data.",
+      description:
+        'Returns commit history as compact "hashShort message (refs)" strings by default. Pass compact: false for full commit metadata (40-char hash, author, date, message, body).',
       annotations: { readOnlyHint: true },
       inputSchema: {
         path: repoPathInput,
@@ -176,6 +177,8 @@ export function registerLogTool(server: McpServer) {
         compactLogMap,
         formatLogCompact,
         compact === false,
+        GitLogSchema,
+        { alwaysCompact: true },
       );
     },
   );

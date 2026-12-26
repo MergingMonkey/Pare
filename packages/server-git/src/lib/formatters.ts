@@ -1,7 +1,7 @@
 import type {
   GitStatus,
-  GitLog,
-  GitDiff,
+  GitLogFull,
+  GitDiffFull,
   GitBranchMutation,
   GitBranchFull,
   GitShow,
@@ -57,12 +57,12 @@ export function formatStatus(s: GitStatus): string {
 }
 
 /** Formats structured git log data into a human-readable list of commits. */
-export function formatLog(log: GitLog): string {
+export function formatLog(log: GitLogFull): string {
   return log.commits.map((c) => `${c.hashShort} ${c.message} (${c.author}, ${c.date})`).join("\n");
 }
 
 /** Formats structured git diff statistics into a human-readable file change summary. */
-export function formatDiff(diff: GitDiff): string {
+export function formatDiff(diff: GitDiffFull): string {
   const totalFiles = diff.files.length;
   const totalAdditions = diff.files.reduce((s, f) => s + f.additions, 0);
   const totalDeletions = diff.files.reduce((s, f) => s + f.deletions, 0);
@@ -70,6 +70,9 @@ export function formatDiff(diff: GitDiff): string {
   const fileStats = diff.files
     .map((f) => {
       let out = `  ${f.file} +${f.additions} -${f.deletions}`;
+      if (f.binary) out += " [binary]";
+      if (f.patchOmitted) out += ` [patch omitted: ${f.patchOmittedReason ?? "omitted"}]`;
+      else if (f.patchTruncated) out += " [patch truncated]";
       if (f.chunks && f.chunks.length > 0) {
         const patch = f.chunks.map((c) => `${c.header}\n${c.lines}`).join("\n");
         out += `\n${patch}`;
@@ -78,7 +81,21 @@ export function formatDiff(diff: GitDiff): string {
     })
     .join("\n");
 
-  return `${totalFiles} files changed, +${totalAdditions} -${totalDeletions}\n${fileStats}`;
+  const notices: string[] = [];
+  if (diff.omittedLockfiles && diff.omittedLockfiles > 0) {
+    notices.push(
+      `${diff.omittedLockfiles} lockfile patch(es) omitted; pass file/files or compact: false to include.`,
+    );
+  }
+  if (diff.chunksTruncated) {
+    notices.push(
+      "Patch output truncated to fit budget; pass file/files or compact: false for full diff.",
+    );
+  }
+
+  const header = `${totalFiles} files changed, +${totalAdditions} -${totalDeletions}`;
+  const body = notices.length > 0 ? `${fileStats}\n${notices.join("\n")}` : fileStats;
+  return `${header}\n${body}`;
 }
 
 /** Formats structured git branch data into a human-readable branch listing. */
@@ -254,53 +271,54 @@ export function formatReset(r: GitReset): string {
 
 // ── Compact types, mappers, and formatters ───────────────────────────
 
-/** Compact log: only hashShort + message, with refs when present. */
+/** Compact log: string array of "hashShort message" (with " (refs)" when present). */
 export interface GitLogCompact {
   [key: string]: unknown;
-  commits: Array<{ hashShort: string; message: string; refs?: string }>;
+  commits: string[];
 }
 
-export function compactLogMap(log: GitLog): GitLogCompact {
+export function compactLogMap(log: GitLogFull): GitLogCompact {
   return {
-    commits: log.commits.map((c) => ({
-      hashShort: c.hashShort,
-      message: c.message,
-      ...(c.refs ? { refs: c.refs } : {}),
-    })),
+    commits: log.commits.map((c) => `${c.hashShort} ${c.message}${c.refs ? ` (${c.refs})` : ""}`),
   };
 }
 
 export function formatLogCompact(log: GitLogCompact): string {
-  return log.commits
-    .map((c) => `${c.hashShort} ${c.message}${c.refs ? ` (${c.refs})` : ""}`)
-    .join("\n");
+  return log.commits.join("\n");
 }
 
-/** Compact diff: file-level stats only, no chunks or aggregate totals. */
+const DIFF_STATUS_LETTERS: Record<GitDiffFull["files"][number]["status"], string> = {
+  added: "A",
+  modified: "M",
+  deleted: "D",
+  renamed: "R",
+  copied: "C",
+};
+
+/** Compact diff: string array preserving status letter, +/- counts, rename arrow, and [binary]. */
 export interface GitDiffCompact {
   [key: string]: unknown;
-  files: Array<{
-    file: string;
-    status: "added" | "modified" | "deleted" | "renamed" | "copied";
-    additions: number;
-    deletions: number;
-  }>;
+  files: string[];
 }
 
-export function compactDiffMap(diff: GitDiff): GitDiffCompact {
+export function compactDiffMap(diff: GitDiffFull): GitDiffCompact {
   return {
-    files: diff.files.map((f) => ({
-      file: f.file,
-      status: f.status,
-      additions: f.additions,
-      deletions: f.deletions,
-    })),
+    files: diff.files.map((f) => {
+      const letter = DIFF_STATUS_LETTERS[f.status];
+      const pathPart =
+        f.oldFile && (f.status === "renamed" || f.status === "copied")
+          ? `${f.oldFile} -> ${f.file}`
+          : f.file;
+      const binaryFlag = f.binary ? " [binary]" : "";
+      return `${letter} +${f.additions} -${f.deletions} ${pathPart}${binaryFlag}`;
+    }),
   };
 }
 
 export function formatDiffCompact(diff: GitDiffCompact): string {
   const totalFiles = diff.files.length;
-  const files = diff.files.map((f) => `  ${f.file} +${f.additions} -${f.deletions}`).join("\n");
+  if (totalFiles === 0) return "0 files changed";
+  const files = diff.files.map((f) => `  ${f}`).join("\n");
   return `${totalFiles} files changed\n${files}`;
 }
 
@@ -530,24 +548,35 @@ export function formatBlame(b: GitBlameFull): string {
     .join("\n");
 }
 
-/** Compact blame: hash + line numbers only, no author/date/content. */
+/** Shortens hashes to at least `minLen` characters, widening any prefix that collides with another hash in the set. */
+function computeUniqueShortHashes(hashes: string[], minLen = 8): Map<string, string> {
+  const unique = [...new Set(hashes)];
+  const result = new Map<string, string>();
+  for (const h of unique) {
+    if (h.length <= minLen) {
+      result.set(h, h);
+      continue;
+    }
+    let len = minLen;
+    while (len < h.length) {
+      const prefix = h.slice(0, len);
+      const collides = unique.some((other) => other !== h && other.startsWith(prefix));
+      if (!collides) break;
+      len++;
+    }
+    result.set(h, h.slice(0, len));
+  }
+  return result;
+}
+
+/** Compact blame: collision-safe short hash, author, YYYY-MM-DD date, and compressed line range string. */
 export interface GitBlameCompact {
   [key: string]: unknown;
-  commits: Array<{ hash: string; lines: number[] }>;
+  commits: Array<{ hash: string; author: string; date: string; lines: string }>;
   file: string;
 }
 
-export function compactBlameMap(b: GitBlameFull): GitBlameCompact {
-  return {
-    commits: b.commits.map((c) => ({
-      hash: c.hash,
-      lines: c.lines.map((l) => l.lineNumber),
-    })),
-    file: b.file,
-  };
-}
-
-/** Compresses sorted line numbers into range strings (e.g., [1,2,3,7,9,10] -> "1-3, 7, 9-10"). */
+/** Compresses sorted line numbers into range strings (e.g., [1,2,3,7,9,10] -> "1-3,7,9-10"). */
 function compressLineRanges(nums: number[]): string {
   if (nums.length === 0) return "";
   const sorted = [...nums].sort((a, b) => a - b);
@@ -564,13 +593,32 @@ function compressLineRanges(nums: number[]): string {
     }
   }
   ranges.push(start === end ? `${start}` : `${start}-${end}`);
-  return ranges.join(", ");
+  return ranges.join(",");
+}
+
+export function compactBlameMap(b: GitBlameFull): GitBlameCompact {
+  const shortHashes = computeUniqueShortHashes(b.commits.map((c) => c.hash));
+  return {
+    commits: b.commits.map((c) => ({
+      hash: shortHashes.get(c.hash) ?? c.hash.slice(0, 8),
+      author: c.author,
+      date: c.date ? c.date.slice(0, 10) : "",
+      lines: compressLineRanges(c.lines.map((l) => l.lineNumber)),
+    })),
+    file: b.file,
+  };
 }
 
 export function formatBlameCompact(b: GitBlameCompact): string {
-  const totalLines = b.commits.reduce((s, c) => s + c.lines.length, 0);
-  if (totalLines === 0) return `No blame data for ${b.file}`;
-  return b.commits.map((c) => `${c.hash}: lines ${compressLineRanges(c.lines)}`).join("\n");
+  if (b.commits.length === 0 || b.commits.every((c) => !c.lines)) {
+    return `No blame data for ${b.file}`;
+  }
+  return b.commits
+    .map((c) => {
+      const meta = c.date ? `${c.author} ${c.date}` : c.author;
+      return `${c.hash} (${meta}): lines ${c.lines}`;
+    })
+    .join("\n");
 }
 
 // ── Cherry-pick formatters ───────────────────────────────────────────

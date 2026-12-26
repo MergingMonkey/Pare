@@ -1,7 +1,7 @@
 import type {
   GitStatus,
-  GitLog,
-  GitDiff,
+  GitLogFull,
+  GitDiffFull,
   GitBranchFull,
   GitShow,
   GitAdd,
@@ -227,7 +227,7 @@ function parseBranchFromPorcelain(line: string): {
 }
 
 /** Parses custom-formatted `git log` output (NUL-delimited with SOH record separator) into structured commit entries. */
-export function parseLog(stdout: string): GitLog {
+export function parseLog(stdout: string): GitLogFull {
   // New format: fields delimited by NUL (\x00), records terminated by SOH (\x01).
   // Format: hash\x00hashShort\x00author\x00date\x00refs\x00subject\x00body\x01
   // Legacy format (@@-delimited per line) is also supported for backward compatibility.
@@ -252,7 +252,7 @@ export function parseLog(stdout: string): GitLog {
         author,
         date,
         message: subject,
-        ...(body ? { fullMessage: `${subject}\n\n${body}` } : {}),
+        ...(body ? { body } : {}),
         ...(refs ? { refs } : {}),
       };
     });
@@ -314,7 +314,7 @@ function splitRenamePath(path: string): { oldFile: string; file: string } | null
  * other summary lines) are skipped rather than turned into entries with an
  * empty `file` (#1152).
  */
-export function parseDiffStat(stdout: string): GitDiff {
+export function parseDiffStat(stdout: string): GitDiffFull {
   // Split on all common line endings so trailing \r doesn't leak into filenames on Windows.
   const lines = stdout.split(/\r\n|\r|\n/).filter(Boolean);
 
@@ -350,7 +350,7 @@ export function parseDiffStat(stdout: string): GitDiff {
       const filePath = parts.slice(1).join("\t");
       // R and C status include a score (e.g., R100) and have oldFile\tnewFile
       const isRename = statusLetter === "R" || statusLetter === "C";
-      const statusMap: Record<string, GitDiff["files"][number]["status"]> = {
+      const statusMap: Record<string, GitDiffFull["files"][number]["status"]> = {
         A: "added",
         M: "modified",
         D: "deleted",
@@ -378,7 +378,7 @@ export function parseDiffStat(stdout: string): GitDiff {
     const additions = add === "-" ? 0 : parseInt(add, 10);
     const deletions = del === "-" ? 0 : parseInt(del, 10);
 
-    const status: GitDiff["files"][number]["status"] = rename
+    const status: GitDiffFull["files"][number]["status"] = rename
       ? copied.has(file)
         ? "copied"
         : "renamed"

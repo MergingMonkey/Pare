@@ -250,10 +250,7 @@ describe("Smoke: git.diff", () => {
   it("S1 [P0] unstaged changes in working tree", async () => {
     mockGit("5\t2\tsrc/index.ts\n3\t0\tsrc/utils.ts\n");
     const { parsed } = await callAndValidate({});
-    expect(parsed.files.length).toBe(2);
-    expect(parsed.files[0].file).toBe("src/index.ts");
-    expect(parsed.files[0].additions).toBe(5);
-    expect(parsed.files[0].deletions).toBe(2);
+    expect(parsed.files).toEqual(["M +5 -2 src/index.ts", "M +3 -0 src/utils.ts"]);
   });
 
   // ── S2: Staged changes ─────────────────────────────────────────────
@@ -446,9 +443,7 @@ describe("Smoke: git.log", () => {
     ];
     mockGit(entries.join("\n"));
     const { parsed } = await callAndValidate({});
-    expect(parsed.commits.length).toBe(2);
-    expect(parsed.commits[0].hashShort).toBe("aaa111");
-    expect(parsed.commits[0].message).toBe("feat: first");
+    expect(parsed.commits).toEqual(["aaa111 feat: first (HEAD -> main)", "bbb222 fix: second"]);
   });
 
   // ── S2: Custom maxCount ────────────────────────────────────────────

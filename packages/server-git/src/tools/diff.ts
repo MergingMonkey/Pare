@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   compactDualOutput,
+  truncateStream,
   INPUT_LIMITS,
   compactInput,
   repoPathInput,
@@ -11,7 +12,176 @@ import { assertNoFlagInjection } from "@paretools/shared";
 import { git, resolveFilePath, resolveFilePaths } from "../lib/git-runner.js";
 import { parseDiffStat } from "../lib/parsers.js";
 import { formatDiff, compactDiffMap, formatDiffCompact } from "../lib/formatters.js";
-import { GitDiffSchema } from "../schemas/index.js";
+import { GitDiffSchema, type GitDiffFull } from "../schemas/index.js";
+
+/** Default lockfiles whose patches are omitted in compact `full=true` mode unless explicitly targeted. */
+const LOCKFILE_BASENAMES = new Set([
+  "pnpm-lock.yaml",
+  "package-lock.json",
+  "yarn.lock",
+  "bun.lockb",
+  "bun.lock",
+  "Cargo.lock",
+  "poetry.lock",
+  "go.sum",
+]);
+
+/** Per-file patch budget (in UTF-16 code units / approximate bytes) when `full=true && compact !== false`. */
+const DEFAULT_MAX_PATCH_BYTES_PER_FILE = 16 * 1024;
+
+/** Total patch budget across all files when `full=true && compact !== false`. */
+const DEFAULT_MAX_TOTAL_PATCH_BYTES = 64 * 1024;
+
+function normalizePathForMatch(p: string): string {
+  return p.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
+}
+
+function isExplicitlyTargeted(filePath: string, normalizedTargets: string[]): boolean {
+  const normalized = normalizePathForMatch(filePath);
+  return normalizedTargets.some(
+    (target) => target.length > 0 && (normalized === target || normalized.startsWith(`${target}/`)),
+  );
+}
+
+function getExcludedPatchReason(filePath: string): "lockfile" | undefined {
+  const base = filePath.split(/[\\/]/).pop() ?? filePath;
+  if (LOCKFILE_BASENAMES.has(base)) return "lockfile";
+  return undefined;
+}
+
+interface AttachDiffPatchesOptions {
+  filterLockfiles: boolean;
+  explicitFiles: string[];
+  applyBudget: boolean;
+  maxPatchBytesPerFile?: number;
+  maxTotalPatchBytes?: number;
+}
+
+/**
+ * Attaches parsed patch chunks to `diff.files` for both `atomicFull` and two-pass
+ * `full=true` paths. Applies identical lockfile filtering, binary detection, and
+ * patch budget caps when compact mode is active (`compact !== false`).
+ */
+export function attachDiffPatches(
+  diff: GitDiffFull,
+  filePatches: string[],
+  options: AttachDiffPatchesOptions,
+): void {
+  const normalizedTargets = options.explicitFiles.map(normalizePathForMatch);
+  const maxPerFile = options.maxPatchBytesPerFile ?? DEFAULT_MAX_PATCH_BYTES_PER_FILE;
+  const maxTotal = options.maxTotalPatchBytes ?? DEFAULT_MAX_TOTAL_PATCH_BYTES;
+
+  let totalPatchBytes = 0;
+  let omittedLockfiles = 0;
+  let chunksTruncated = false;
+
+  for (const patch of filePatches) {
+    // RegEx anchored to header to prevent matching `b/` within source paths
+    const fileMatch = patch.match(/^a\/[^\n]*\s+b\/(.+?)\r?$/m);
+    if (!fileMatch) continue;
+    const matchedFile = diff.files.find((f) => f.file === fileMatch[1]);
+    if (!matchedFile) continue;
+
+    // Detect binary files from full patch output
+    if (/Binary files .* differ/.test(patch)) {
+      matchedFile.binary = true;
+      continue;
+    }
+
+    const isExplicit =
+      isExplicitlyTargeted(matchedFile.file, normalizedTargets) ||
+      (matchedFile.oldFile !== undefined &&
+        isExplicitlyTargeted(matchedFile.oldFile, normalizedTargets));
+
+    if (options.filterLockfiles && !isExplicit) {
+      const reason = getExcludedPatchReason(matchedFile.file);
+      if (reason) {
+        matchedFile.patchOmitted = true;
+        matchedFile.patchOmittedReason = reason;
+        omittedLockfiles++;
+        continue;
+      }
+    }
+
+    const rawChunks = patch
+      .split(/^@@/m)
+      .slice(1)
+      .map((chunk) => {
+        const headerEnd = chunk.indexOf("\n");
+        if (headerEnd === -1) {
+          return {
+            header: `@@${chunk.replace(/\r$/, "")}`,
+            lines: "",
+          };
+        }
+        const rawHeader = chunk.slice(0, headerEnd);
+        return {
+          header: `@@${rawHeader.replace(/\r$/, "")}`,
+          lines: chunk.slice(headerEnd + 1),
+        };
+      });
+
+    if (!options.applyBudget) {
+      matchedFile.chunks = rawChunks;
+      continue;
+    }
+
+    const remainingTotal = maxTotal - totalPatchBytes;
+    if (remainingTotal <= 0) {
+      matchedFile.patchOmitted = true;
+      matchedFile.patchOmittedReason = "budget";
+      chunksTruncated = true;
+      continue;
+    }
+
+    let fileBudget = Math.min(maxPerFile, remainingTotal);
+    const keptChunks: Array<{ header: string; lines: string }> = [];
+
+    for (const chunk of rawChunks) {
+      const headerCost = chunk.header.length + 1;
+      const chunkCost = headerCost + chunk.lines.length;
+
+      if (chunkCost <= fileBudget) {
+        keptChunks.push(chunk);
+        fileBudget -= chunkCost;
+        totalPatchBytes += chunkCost;
+        continue;
+      }
+
+      const lineBudget = Math.max(0, fileBudget - headerCost);
+      const minUsefulSlice = keptChunks.length === 0 ? 64 : 1;
+      if (lineBudget >= minUsefulSlice) {
+        const truncated = truncateStream(chunk.lines, {
+          headLines: Number.MAX_SAFE_INTEGER,
+          tailLines: 0,
+          byteCap: lineBudget,
+        });
+        keptChunks.push({ header: chunk.header, lines: truncated.text });
+        totalPatchBytes += headerCost + truncated.text.length;
+        matchedFile.patchTruncated = true;
+      } else if (keptChunks.length === 0) {
+        matchedFile.patchOmitted = true;
+        matchedFile.patchOmittedReason = "budget";
+      } else {
+        matchedFile.patchTruncated = true;
+      }
+
+      chunksTruncated = true;
+      break;
+    }
+
+    if (keptChunks.length > 0) {
+      matchedFile.chunks = keptChunks;
+    }
+  }
+
+  if (omittedLockfiles > 0) {
+    diff.omittedLockfiles = omittedLockfiles;
+  }
+  if (chunksTruncated) {
+    diff.chunksTruncated = true;
+  }
+}
 
 /** Registers the `diff` tool on the given MCP server. */
 export function registerDiffTool(server: McpServer) {
@@ -20,7 +190,7 @@ export function registerDiffTool(server: McpServer) {
     {
       title: "Git Diff",
       description:
-        "Returns file-level diff statistics as structured data. Use full=true for patch content.",
+        "Returns file-level diff statistics as compact strings by default (status, +/- counts, rename arrow, [binary]). Use full=true for patch content; in compact mode (default), full=true omits lockfile patches (unless targeted via file/files) and applies a 16 KiB/file & 64 KiB total budget. Pass compact: false for full structured stats or untruncated patches.",
       annotations: { readOnlyHint: true },
       inputSchema: {
         path: repoPathInput,
@@ -176,26 +346,11 @@ export function registerDiffTool(server: McpServer) {
         const [statsBlock, ...filePatches] = atomicResult.stdout.split(/^diff --git /m);
         const diff = parseDiffStat(statsBlock);
 
-        for (const patch of filePatches) {
-          // RegEx anchored to header to prevent matching `b/` within source paths
-          const fileMatch = patch.match(/^a\/[^\n]*\s+b\/(.+?)\r?$/m);
-          if (!fileMatch) continue;
-          const matchedFile = diff.files.find((f) => f.file === fileMatch[1]);
-          if (!matchedFile) continue;
-          if (/Binary files .* differ/.test(patch)) {
-            matchedFile.binary = true;
-          } else {
-            const chunks = patch.split(/^@@/m).slice(1);
-            matchedFile.chunks = chunks.map((chunk) => {
-              const headerEnd = chunk.indexOf("\n");
-              const rawHeader = chunk.slice(0, headerEnd);
-              return {
-                header: `@@${rawHeader.replace(/\r$/, "")}`,
-                lines: chunk.slice(headerEnd + 1),
-              };
-            });
-          }
-        }
+        attachDiffPatches(diff, filePatches, {
+          filterLockfiles: compact !== false,
+          explicitFiles: pathArgs,
+          applyBudget: compact !== false,
+        });
 
         return compactDualOutput(
           diff,
@@ -204,6 +359,8 @@ export function registerDiffTool(server: McpServer) {
           compactDiffMap,
           formatDiffCompact,
           compact === false || full,
+          GitDiffSchema,
+          { alwaysCompact: !full },
         );
       }
 
@@ -244,29 +401,11 @@ export function registerDiffTool(server: McpServer) {
             const atomicDiff = parseDiffStat(statsBlock);
             if (atomicDiff.files.length > 0) diff = atomicDiff;
           }
-          for (const patch of filePatches) {
-            // RegEx anchored to header to prevent matching `b/` within source paths
-            const fileMatch = patch.match(/^a\/[^\n]*\s+b\/(.+?)\r?$/m);
-            if (fileMatch) {
-              const matchedFile = diff.files.find((f) => f.file === fileMatch[1]);
-              if (matchedFile) {
-                // Detect binary files from full patch output
-                if (/Binary files .* differ/.test(patch)) {
-                  matchedFile.binary = true;
-                } else {
-                  const chunks = patch.split(/^@@/m).slice(1);
-                  matchedFile.chunks = chunks.map((chunk) => {
-                    const headerEnd = chunk.indexOf("\n");
-                    const rawHeader = chunk.slice(0, headerEnd);
-                    return {
-                      header: `@@${rawHeader.replace(/\r$/, "")}`,
-                      lines: chunk.slice(headerEnd + 1),
-                    };
-                  });
-                }
-              }
-            }
-          }
+          attachDiffPatches(diff, filePatches, {
+            filterLockfiles: compact !== false,
+            explicitFiles: pathArgs,
+            applyBudget: compact !== false,
+          });
         }
       }
 
@@ -277,6 +416,8 @@ export function registerDiffTool(server: McpServer) {
         compactDiffMap,
         formatDiffCompact,
         compact === false || full,
+        GitDiffSchema,
+        { alwaysCompact: !full },
       );
     },
   );

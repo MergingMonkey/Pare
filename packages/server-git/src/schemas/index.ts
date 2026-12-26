@@ -30,14 +30,31 @@ export const GitLogEntrySchema = z.object({
   author: z.string().optional(),
   date: z.string().optional(),
   message: z.string(),
+  /** Commit body without duplicated subject (NUL format only). */
+  body: z.string().optional(),
+  /** @deprecated Legacy field kept for schema compatibility; parseLog now emits `body`. */
   fullMessage: z.string().optional(),
   refs: z.string().optional(),
 });
 
-/** Zod schema for structured git log output containing an array of commits. */
+/** Zod schema for structured git log output containing commit entries or compact strings. */
 export const GitLogSchema = z.object({
-  commits: z.array(GitLogEntrySchema),
+  commits: z.union([z.array(GitLogEntrySchema), z.array(z.string())]),
 });
+
+/** Full log data (always returned by parser, before compact projection). */
+export type GitLogFull = {
+  commits: Array<{
+    hash?: string;
+    hashShort: string;
+    author?: string;
+    date?: string;
+    message: string;
+    body?: string;
+    fullMessage?: string;
+    refs?: string;
+  }>;
+};
 
 export type GitLog = z.infer<typeof GitLogSchema>;
 
@@ -49,6 +66,12 @@ export const GitDiffFileSchema = z.object({
   deletions: z.number(),
   binary: z.boolean().optional(),
   oldFile: z.string().optional(),
+  /** True when the patch body was intentionally omitted in compact full-diff mode. */
+  patchOmitted: z.boolean().optional(),
+  /** Reason the patch body was omitted. */
+  patchOmittedReason: z.enum(["lockfile", "budget"]).optional(),
+  /** True when the patch body was truncated to fit the byte budget. */
+  patchTruncated: z.boolean().optional(),
   chunks: z
     .array(
       z.object({
@@ -59,10 +82,23 @@ export const GitDiffFileSchema = z.object({
     .optional(),
 });
 
-/** Zod schema for structured git diff output with per-file stats. */
+export type GitDiffFile = z.infer<typeof GitDiffFileSchema>;
+
+/** Zod schema for structured git diff output with per-file stats or compact strings. */
 export const GitDiffSchema = z.object({
-  files: z.array(GitDiffFileSchema),
+  files: z.union([z.array(GitDiffFileSchema), z.array(z.string())]),
+  /** Count of lockfile patches omitted in full=true compact mode. */
+  omittedLockfiles: z.number().optional(),
+  /** True when one or more patches were truncated or omitted due to the byte budget. */
+  chunksTruncated: z.boolean().optional(),
 });
+
+/** Full diff data (always returned by parser, before compact projection). */
+export type GitDiffFull = {
+  files: GitDiffFile[];
+  omittedLockfiles?: number;
+  chunksTruncated?: boolean;
+};
 
 export type GitDiff = z.infer<typeof GitDiffSchema>;
 
@@ -412,12 +448,17 @@ export const GitBlameCommitSchema = z.object({
   lines: z.array(z.object({ lineNumber: z.number(), content: z.string() })),
 });
 
+/** Zod schema for a compact blame commit group with provenance and compressed line ranges. */
+export const GitBlameCompactCommitSchema = z.object({
+  hash: z.string(),
+  author: z.string(),
+  date: z.string(),
+  lines: z.string(),
+});
+
 /** Zod schema for structured git blame output grouped by commit. */
 export const GitBlameSchema = z.object({
-  commits: z.union([
-    z.array(GitBlameCommitSchema),
-    z.array(z.object({ hash: z.string(), lines: z.array(z.number()) })),
-  ]),
+  commits: z.union([z.array(GitBlameCommitSchema), z.array(GitBlameCompactCommitSchema)]),
   file: z.string(),
 });
 
