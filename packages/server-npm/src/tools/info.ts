@@ -22,7 +22,8 @@ export function registerInfoTool(server: McpServer) {
       title: "Package Info",
       description:
         "Shows detailed package metadata from the npm registry. " +
-        "Works with npm, pnpm, and yarn (all query the same registry).",
+        "Works with npm, pnpm, and yarn (all query the same registry). " +
+        "Compact by default (`compact: true`): returns summary fields plus `dependencyCount`/`versionCount` (preserving `isDeprecated` and single-field `field` queries). Pass `compact: false` for full metadata.",
       annotations: { readOnlyHint: true, openWorldHint: true },
       inputSchema: {
         package: z

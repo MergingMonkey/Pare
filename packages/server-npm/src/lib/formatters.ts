@@ -64,6 +64,9 @@ export function formatInstall(data: NpmInstall, duration?: number): string {
 /** Maximum number of vulnerability entries kept in compact audit output. */
 export const COMPACT_AUDIT_MAX_VULNS = 20;
 
+/** Maximum title length retained in compact audit output when no CVE is present. */
+export const COMPACT_AUDIT_TITLE_MAX = 80;
+
 const SEVERITY_RANK: Record<NpmAuditVuln["severity"], number> = {
   critical: 0,
   high: 1,
@@ -87,12 +90,21 @@ function computeAuditSummary(vulnerabilities: NpmAuditVuln[]): NpmAuditSummary {
   return summary;
 }
 
+function truncateAuditTitle(title: string): string {
+  return title.length > COMPACT_AUDIT_TITLE_MAX
+    ? `${title.slice(0, COMPACT_AUDIT_TITLE_MAX - 1)}…`
+    : title;
+}
+
 /**
  * Compact audit: computes full severity counts across ALL parsed findings
  * BEFORE sorting by severity (critical → high → moderate → low → info) and
- * capping at {@link COMPACT_AUDIT_MAX_VULNS} entries. Drops verbose title,
- * url, range, and cwe fields while retaining name, severity, fixAvailable,
- * and cve (when present). Follows the `compactTrivyScanMap` precedent.
+ * capping at {@link COMPACT_AUDIT_MAX_VULNS} entries. Retains `name`,
+ * `severity`, `fixAvailable`, `range` (when present), and `cve` (when present).
+ * When `cve` is absent, retains `url` (e.g. GHSA link) and a concise `title`
+ * (capped at {@link COMPACT_AUDIT_TITLE_MAX} chars) so non-CVE advisories stay
+ * identifiable and actionable. Drops `cwe` (and `url`/`title` when `cve` is
+ * present). Follows the `compactTrivyScanMap` precedent.
  */
 export function compactAuditMap(data: NpmAudit): NpmAudit {
   const all = data.vulnerabilities;
@@ -102,7 +114,13 @@ export function compactAuditMap(data: NpmAudit): NpmAudit {
     name: v.name,
     severity: v.severity,
     fixAvailable: v.fixAvailable,
-    ...(v.cve ? { cve: v.cve } : {}),
+    ...(v.range ? { range: v.range } : {}),
+    ...(v.cve
+      ? { cve: v.cve }
+      : {
+          ...(v.title ? { title: truncateAuditTitle(v.title) } : {}),
+          ...(v.url ? { url: v.url } : {}),
+        }),
   }));
   const omitted = all.length - kept.length;
   return {
@@ -123,9 +141,10 @@ export function formatAudit(data: NpmAudit): string {
   ];
   for (const v of data.vulnerabilities) {
     const titlePart = v.title ? `: ${v.title}` : "";
-    const cveInfo = v.cve ? ` [${v.cve}]` : "";
+    const rangePart = v.range ? ` (${v.range})` : "";
+    const idInfo = v.cve ? ` [${v.cve}]` : v.url ? ` [${v.url}]` : "";
     lines.push(
-      `  [${v.severity}] ${v.name}${titlePart}${cveInfo}${v.fixAvailable ? " (fix available)" : ""}`,
+      `  [${v.severity}] ${v.name}${rangePart}${titlePart}${idInfo}${v.fixAvailable ? " (fix available)" : ""}`,
     );
   }
   if (data.vulnerabilitiesTruncated && data.omittedVulnerabilityCount) {

@@ -55,9 +55,15 @@ export type NpmInstall = z.infer<typeof NpmInstallSchema>;
 export const NpmAuditVulnSchema = z.object({
   name: z.string(),
   severity: z.enum(["critical", "high", "moderate", "low", "info"]),
-  title: z.string().optional(),
-  url: z.string().optional(),
-  range: z.string().optional(),
+  title: z
+    .string()
+    .optional()
+    .describe("Advisory title (in compact mode, retained capped at 80 chars when cve is absent)"),
+  url: z
+    .string()
+    .optional()
+    .describe("Advisory URL (e.g. GHSA link; in compact mode, retained when cve is absent)"),
+  range: z.string().optional().describe("Vulnerable semver range"),
   fixAvailable: z.boolean(),
   cve: z.string().optional().describe("CVE identifier for cross-referencing"),
   cwe: z.array(z.string()).optional().describe("CWE identifiers for weakness classification"),

@@ -22,7 +22,8 @@ export function registerOutdatedTool(server: McpServer) {
       title: "Outdated Packages",
       description:
         "Checks for outdated packages and returns structured update information. " +
-        "Auto-detects package manager via lock files (pnpm-lock.yaml → pnpm, yarn.lock → yarn, otherwise npm).",
+        "Auto-detects package manager via lock files (pnpm-lock.yaml → pnpm, yarn.lock → yarn, otherwise npm). " +
+        'Compact by default (`compact: true`): returns `"pkg: current → wanted (latest)"` strings and `count`. Pass `compact: false` for full entry objects.',
       annotations: { readOnlyHint: true },
       inputSchema: {
         path: projectPathInput,

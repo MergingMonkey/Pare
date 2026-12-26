@@ -323,7 +323,8 @@ describe("Smoke: npm.audit", () => {
     }
     vulns["crit-pkg"] = {
       severity: "critical",
-      via: [{ title: "RCE", url: "https://example.com/rce", cwe: ["CWE-94"] }],
+      range: "<2.0.0",
+      via: [{ title: "RCE", url: "https://github.com/advisories/GHSA-rce-0001", cwe: ["CWE-94"] }],
       fixAvailable: true,
     };
     mockRunPm(JSON.stringify({ vulnerabilities: vulns }), "", 1);
@@ -332,6 +333,9 @@ describe("Smoke: npm.audit", () => {
     expect(parsed.vulnerabilities.length).toBe(20);
     expect(parsed.vulnerabilities[0].name).toBe("crit-pkg");
     expect(parsed.vulnerabilities[0].severity).toBe("critical");
+    expect(parsed.vulnerabilities[0].range).toBe("<2.0.0");
+    expect(parsed.vulnerabilities[0].url).toBe("https://github.com/advisories/GHSA-rce-0001");
+    expect(parsed.vulnerabilities[0].title).toBe("RCE");
     expect(parsed.summary).toEqual({
       total: 23,
       critical: 1,

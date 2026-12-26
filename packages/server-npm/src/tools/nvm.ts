@@ -37,6 +37,7 @@ export function registerNvmTool(server: McpServer) {
         "Supports listing installed versions, showing the current version, listing remote versions, " +
         "and executing commands with a specific Node.js version. " +
         "Supports both Unix nvm and nvm-windows. " +
+        "Compact by default (`compact: true`): truncates `exec` streams (40 head / 10 tail lines, 8 KiB cap) and returns compact version strings for `ls-remote`. Pass `compact: false` for full output. " +
         "SECURITY: The 'exec' action runs arbitrary commands under a specific Node version. " +
         "Use PARE_NPM_ALLOWED_COMMANDS or PARE_ALLOWED_COMMANDS to restrict which commands can be executed.",
       annotations: { readOnlyHint: false, openWorldHint: true },

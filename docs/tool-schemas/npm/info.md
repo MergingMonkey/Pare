@@ -1,136 +1,61 @@
 # npm > info
 
-Shows detailed package metadata from the npm registry. Returns structured data with name, version, description, license, dependencies, and tarball URL.
+Shows package metadata from the npm registry. Works with npm, pnpm, and yarn (all query the same registry).
 
 **Command**: `npm info <package> --json` / `pnpm info <package> --json` / `yarn info <package> --json`
 
 ## Input Parameters
 
-| Parameter        | Type                            | Default      | Description                                                                           |
-| ---------------- | ------------------------------- | ------------ | ------------------------------------------------------------------------------------- |
-| `package`        | string                          | _(required)_ | Package name to look up (e.g., `express`, `lodash@4.17.21`)                           |
-| `path`           | string                          | cwd          | Project root path                                                                     |
-| `compact`        | boolean                         | `true`       | Auto-compact when structured output exceeds raw CLI tokens. Set false for full schema |
-| `packageManager` | `"npm"` \| `"pnpm"` \| `"yarn"` | auto-detect  | Package manager to use. Auto-detected from lock files if not specified                |
+| Parameter        | Type                            | Default      | Description                                                                                                           |
+| ---------------- | ------------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------------- |
+| `package`        | string                          | _(required)_ | Package name to look up (e.g., `express`, `lodash@4.17.21`)                                                           |
+| `path`           | string                          | cwd          | Project root path                                                                                                     |
+| `registry`       | string                          | —            | Registry URL (`--registry`)                                                                                           |
+| `field`          | string                          | —            | Query a single field (e.g., `engines`, `peerDependencies`, `versions`)                                                |
+| `workspace`      | string                          | —            | Workspace for scoped queries (`--workspace` for npm)                                                                  |
+| `compact`        | boolean                         | `true`       | Always compact when `true`: keeps summary fields plus `dependencyCount`/`versionCount`. Set `false` for full metadata |
+| `packageManager` | `"npm"` \| `"pnpm"` \| `"yarn"` | auto-detect  | Package manager to use. Auto-detected from lock files if not specified                                                |
 
-## Success — Package Found
+## Output Schema (`NpmInfoSchema`)
 
-<table>
-<tr><th></th><th>Standard CLI Output</th><th>Pare Response</th></tr>
-<tr>
-<td><strong>Full</strong></td>
-<td>
+| Field              | Type                            | Description                                                                      |
+| ------------------ | ------------------------------- | -------------------------------------------------------------------------------- |
+| `packageManager`   | `"npm"` \| `"pnpm"` \| `"yarn"` | Package manager used (optional)                                                  |
+| `name`             | string                          | Package name                                                                     |
+| `version`          | string?                         | Latest or requested version (absent on single-field `field` queries)             |
+| `description`      | string?                         | Package description                                                              |
+| `field`            | string?                         | Echoed field name when `field` input is supplied                                 |
+| `value`            | unknown?                        | Returned value for single-field `field` queries                                  |
+| `license`          | string?                         | SPDX license identifier                                                          |
+| `homepage`         | string?                         | Package homepage URL                                                             |
+| `isDeprecated`     | boolean?                        | Whether the package is deprecated (always preserved in compact mode when `true`) |
+| `dependencyCount`  | number?                         | Runtime dependency count (set in compact mode)                                   |
+| `versionCount`     | number?                         | Published version count (set in compact mode)                                    |
+| `dependencies`     | Record<string, string>?         | Full runtime dependencies (`compact: false` only)                                |
+| `peerDependencies` | Record<string, string>?         | Peer dependencies (`compact: false` only)                                        |
+| `engines`          | Record<string, string>?         | Engine requirements (`compact: false` only)                                      |
+| `dist`             | `{ tarball?: string }`?         | Distribution tarball metadata (`compact: false` only)                            |
+| `repository`       | `{ type?, url? }`?              | Source repository metadata (`compact: false` only)                               |
+| `keywords`         | string[]?                       | Package keywords (`compact: false` only)                                         |
+| `versions`         | string[]?                       | All published versions (`compact: false` only)                                   |
 
-~350 tokens
-
-```
-express@5.0.1 | MIT | deps: 31 | versions: 279
-Fast, unopinionated, minimalist web framework
-https://expressjs.com/
-
-dist-tags:
-latest: 5.0.1  next: 5.0.0-beta.3
-
-dependencies:
-accepts: ~2.0.0
-body-parser: 2.0.2
-content-disposition: 1.0.0
-cookie: 0.7.2
-... (27 more)
-
-dist:
-tarball: https://registry.npmjs.org/express/-/express-5.0.1.tgz
-shasum: abc123def456...
-```
-
-</td>
-<td>
-
-~120 tokens
+## Compact Default Response (`compact: true`)
 
 ```json
 {
-  "packageManager": "npm",
   "name": "express",
   "version": "5.0.1",
   "description": "Fast, unopinionated, minimalist web framework",
+  "license": "MIT",
   "homepage": "https://expressjs.com/",
-  "license": "MIT",
-  "dependencies": {
-    "accepts": "~2.0.0",
-    "body-parser": "2.0.2",
-    "content-disposition": "1.0.0",
-    "cookie": "0.7.2"
-  },
-  "dist": {
-    "tarball": "https://registry.npmjs.org/express/-/express-5.0.1.tgz"
-  }
+  "dependencyCount": 31,
+  "versionCount": 279
 }
 ```
-
-</td>
-</tr>
-<tr>
-<td><strong>Compact</strong></td>
-<td><em>n/a</em></td>
-<td>
-
-~35 tokens — drops `dependencies` and `dist` fields.
-
-```json
-{
-  "name": "express",
-  "version": "5.0.1",
-  "description": "Fast, unopinionated, minimalist web framework",
-  "license": "MIT",
-  "homepage": "https://expressjs.com/"
-}
-```
-
-</td>
-</tr>
-</table>
-
-## Error — Package Not Found
-
-<table>
-<tr><th></th><th>Standard CLI Output</th><th>Pare Response</th></tr>
-<tr>
-<td><strong>Error</strong></td>
-<td>
-
-~40 tokens
-
-```
-npm ERR! code E404
-npm ERR! 404 Not Found - GET https://registry.npmjs.org/nonexistent-pkg-xyz
-npm ERR! 404 'nonexistent-pkg-xyz' is not in this registry.
-```
-
-</td>
-<td>
-
-Throws an error:
-
-```
-npm info failed: 404 Not Found - 'nonexistent-pkg-xyz' is not in this registry.
-```
-
-</td>
-</tr>
-</table>
-
-## Token Savings
-
-| Scenario          | CLI Tokens | Pare Full | Pare Compact | Savings |
-| ----------------- | ---------- | --------- | ------------ | ------- |
-| Package found     | ~350       | ~120      | ~35          | 66–90%  |
-| Package not found | ~40        | error     | error        | n/a     |
 
 ## Notes
 
-- The `package` parameter accepts version specifiers (e.g., `lodash@4.17.21`) to look up specific versions
-- All package managers query the same npm registry; the `packageManager` parameter only affects which CLI tool is invoked
-- Compact mode drops `dependencies` and `dist` fields, keeping only `name`, `version`, `description`, `license`, and `homepage`
-- Yarn Classic wraps its response in a `{ type: "inspect", data: { ... } }` envelope, which is automatically unwrapped
-- When the package is not found, the tool throws an error rather than returning a structured response
+- Uses `compactDualOutput(..., NpmInfoSchema, { alwaysCompact: true })`, so compact output is applied unconditionally whenever `compact !== false`.
+- `isDeprecated: true` and single-field `field`/`value` queries are always preserved in compact mode.
+- Pass `compact: false` for full dependencies, peerDependencies, engines, repository, keywords, dist tarball, and version list.
+- Yarn Classic `{ type: "inspect", data: { ... } }` envelopes are unwrapped automatically.

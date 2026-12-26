@@ -275,12 +275,15 @@ describe("compactAuditMap & formatAudit (#17)", () => {
       name: "crit-pkg",
       severity: "critical",
       fixAvailable: true,
+      range: "*",
       cve: "CVE-2026-9999",
     });
+    // Non-CVE advisory retains range and title so it stays identifiable
     expect(compact.vulnerabilities[1]).toEqual({
       name: "high-pkg",
       severity: "high",
       fixAvailable: true,
+      title: "Prototype Pollution",
     });
     expect(compact.vulnerabilities[0]).not.toHaveProperty("title");
     expect(compact.vulnerabilities[0]).not.toHaveProperty("url");
@@ -288,8 +291,38 @@ describe("compactAuditMap & formatAudit (#17)", () => {
 
     const text = formatAudit(compact);
     expect(text).toContain("23 vulnerabilities (1 critical, 1 high, 0 moderate, 20 low, 1 info)");
-    expect(text).toContain("[critical] crit-pkg [CVE-2026-9999] (fix available)");
+    expect(text).toContain("[critical] crit-pkg (*) [CVE-2026-9999] (fix available)");
     expect(text).toContain("... and 3 more vulnerabilities (compact: false for full list)");
+  });
+
+  it("retains range, url, and 80-char capped title for GHSA-only advisories without CVE", () => {
+    const longTitle =
+      "Prototype Pollution and Arbitrary Property Injection in Request Query String Parser Library";
+    const compact = compactAuditMap({
+      packageManager: "npm",
+      vulnerabilities: [
+        {
+          name: "qs-like",
+          severity: "high",
+          title: longTitle,
+          url: "https://github.com/advisories/GHSA-1234-5678-9abc",
+          range: "<6.11.0",
+          fixAvailable: true,
+          cwe: ["CWE-1321"],
+        },
+      ],
+    });
+    const entry = compact.vulnerabilities[0];
+    expect(entry.range).toBe("<6.11.0");
+    expect(entry.url).toBe("https://github.com/advisories/GHSA-1234-5678-9abc");
+    expect(entry.title?.length).toBe(80);
+    expect(entry.title?.endsWith("…")).toBe(true);
+    expect(entry).not.toHaveProperty("cwe");
+    expect(entry).not.toHaveProperty("cve");
+
+    const text = formatAudit(compact);
+    expect(text).toContain("(<6.11.0)");
+    expect(text).toContain("[https://github.com/advisories/GHSA-1234-5678-9abc]");
   });
 
   it("handles zero vulnerabilities cleanly without truncation flags", () => {

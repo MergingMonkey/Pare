@@ -24,7 +24,8 @@ export function registerAuditTool(server: McpServer) {
       title: "Audit Dependencies",
       description:
         "Runs npm/pnpm/yarn audit and returns structured vulnerability data. " +
-        "Auto-detects package manager via lock files (pnpm-lock.yaml → pnpm, yarn.lock → yarn, otherwise npm).",
+        "Auto-detects package manager via lock files (pnpm-lock.yaml → pnpm, yarn.lock → yarn, otherwise npm). " +
+        "Compact by default (`compact: true`): computes full severity `summary` across all findings, then returns up to 20 prioritized vulnerabilities (`critical`→`info`) with `vulnerabilitiesTruncated` (retaining `range` and `cve`, or `url` + concise `title` when `cve` is absent). Pass `compact: false` for full details.",
       annotations: { readOnlyHint: true, openWorldHint: true },
       inputSchema: {
         path: projectPathInput,
