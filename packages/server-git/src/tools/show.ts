@@ -26,7 +26,7 @@ export function registerShowTool(server: McpServer) {
     {
       title: "Git Show",
       description:
-        "Shows commit details and diff statistics for a given ref. When `file` is provided, extracts raw file content at that ref (e.g., `git show HEAD:src/index.ts`).",
+        "Shows commit details, tree/tag objects, or raw file content (`file` param) at a given ref. Compact mode (default) returns commit summaries without diff, bounds blobs and tree/tag payloads with compact stream limits, omits binary blob bytes (`binary: true`), and flags symlinks (`isSymlink: true`). Pass compact: false for full untruncated output.",
       annotations: { readOnlyHint: true },
       inputSchema: {
         path: repoPathInput,
@@ -107,7 +107,16 @@ export function registerShowTool(server: McpServer) {
         const objectSize =
           sizeResult.exitCode === 0 ? parseInt(sizeResult.stdout.trim(), 10) : undefined;
         // Detect symlink blobs (tree mode 120000); content is the target path.
-        const treeResult = await git(["ls-tree", commitRef, "--", file], cwd);
+        // Match `git show <ref>:<file>` resolution: pass --full-tree unless path is relative to cwd.
+        const isRelativeToCwd = file.startsWith("./") || file.startsWith("../");
+        const treeArgs = [
+          "ls-tree",
+          ...(isRelativeToCwd ? [] : ["--full-tree"]),
+          commitRef,
+          "--",
+          file,
+        ];
+        const treeResult = await git(treeArgs, cwd);
         const isSymlink = treeResult?.exitCode === 0 && treeResult.stdout.startsWith("120000 ");
 
         const show: GitShow = {

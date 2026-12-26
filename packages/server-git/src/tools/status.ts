@@ -19,7 +19,7 @@ export function registerStatusTool(server: McpServer) {
     {
       title: "Git Status",
       description:
-        "Returns the working tree status as structured data (branch, staged, modified, untracked, conflicts).",
+        'Returns the working tree status as structured data. Compact mode (default) omits empty file arrays and default `porcelainVersion: "v1"` while always keeping `clean` and every non-empty array (including `conflicts`). Pass compact: false for the full schema with all 5 arrays.',
       annotations: { readOnlyHint: true },
       inputSchema: {
         path: repoPathInput,

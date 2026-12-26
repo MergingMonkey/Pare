@@ -416,7 +416,7 @@ export function compactShowMap(s: GitShow): GitShowCompact {
   if (s.objectType && s.objectType !== "commit") {
     const base: GitShowCompact = {
       objectType: s.objectType,
-      message: s.message.split("\n")[0],
+      message: s.message,
       ...(s.objectName ? { objectName: s.objectName } : {}),
       ...(s.objectSize !== undefined ? { objectSize: s.objectSize } : {}),
       ...(s.file ? { file: s.file } : {}),
@@ -436,6 +436,16 @@ export function compactShowMap(s: GitShow): GitShowCompact {
         base.fileContentTruncated = true;
         base.fileContentTotalLines = truncated.totalLines;
       }
+      return base;
+    }
+
+    // For tree/tag objects (no fileContent), preserve multi-line message bounded by truncateStream
+    // instead of truncating to the first line.
+    const truncatedMsg = truncateStream(s.message);
+    base.message = truncatedMsg.text;
+    if (truncatedMsg.truncated) {
+      base.fileContentTruncated = true;
+      base.fileContentTotalLines = truncatedMsg.totalLines;
     }
 
     return base;
@@ -451,19 +461,19 @@ export function compactShowMap(s: GitShow): GitShowCompact {
 export function formatShowCompact(s: GitShowCompact): string {
   // Blob extraction: surface the file content (the whole point of the call).
   if (s.objectType && s.objectType !== "commit") {
+    const size = s.objectSize !== undefined ? ` (${s.objectSize} bytes)` : "";
+    const flags: string[] = [];
+    if (s.binary) flags.push("binary");
+    if (s.isSymlink) flags.push("symlink");
+    if (s.fileContentTruncated) {
+      flags.push(
+        s.fileContentTotalLines !== undefined
+          ? `truncated, ${s.fileContentTotalLines} lines`
+          : "truncated",
+      );
+    }
+    const flagStr = flags.length > 0 ? ` [${flags.join(", ")}]` : "";
     if (s.binary || s.fileContent !== undefined) {
-      const size = s.objectSize !== undefined ? ` (${s.objectSize} bytes)` : "";
-      const flags: string[] = [];
-      if (s.binary) flags.push("binary");
-      if (s.isSymlink) flags.push("symlink");
-      if (s.fileContentTruncated) {
-        flags.push(
-          s.fileContentTotalLines !== undefined
-            ? `truncated, ${s.fileContentTotalLines} lines`
-            : "truncated",
-        );
-      }
-      const flagStr = flags.length > 0 ? ` [${flags.join(", ")}]` : "";
       const header = `── ${s.file ?? s.objectName ?? "blob"} @ ${s.objectName ?? "unknown"}${size}${flagStr} ──`;
       if (s.binary && s.fileContent === undefined) {
         return `${header}\nBinary file content omitted; pass compact: false to inspect raw output.`;
@@ -471,7 +481,7 @@ export function formatShowCompact(s: GitShowCompact): string {
       return `${header}\n${s.fileContent ?? ""}`;
     }
     const name = s.objectName ? ` ${s.objectName}` : "";
-    return `${s.objectType}${name}\n${s.message}`;
+    return `${s.objectType}${name}${size}${flagStr}\n${s.message}`;
   }
   const parts = [`${s.hashShort ?? ""} ${s.message}`.trim()];
   if (s.author) parts.push(`Author: ${s.author}`);

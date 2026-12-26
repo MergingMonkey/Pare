@@ -46,7 +46,7 @@ const TOOL_DEFS: Array<{
   {
     name: "status",
     description:
-      "Returns the working tree status as structured data (branch, staged, modified, untracked, conflicts).",
+      'Returns the working tree status as structured data. Compact mode (default) omits empty file arrays and default `porcelainVersion: "v1"` while always keeping `clean` and every non-empty array (including `conflicts`). Pass compact: false for the full schema with all 5 arrays.',
     register: registerStatusTool,
   },
   {
@@ -75,7 +75,8 @@ const TOOL_DEFS: Array<{
   },
   {
     name: "show",
-    description: "Shows commit details and diff statistics for a given ref.",
+    description:
+      "Shows commit details, tree/tag objects, or raw file content (`file` param) at a given ref. Compact mode (default) returns commit summaries without diff, bounds blobs and tree/tag payloads with compact stream limits, omits binary blob bytes (`binary: true`), and flags symlinks (`isSymlink: true`). Pass compact: false for full untruncated output.",
     register: registerShowTool,
   },
   {

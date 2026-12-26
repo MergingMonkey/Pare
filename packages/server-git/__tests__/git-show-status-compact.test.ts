@@ -121,24 +121,83 @@ describe("PR B2: git/show (#19) and git/status (#20)", () => {
       ).toContain("[binary]");
     });
 
-    it("detects symlink blobs (mode 120000) and labels target path cleanly", async () => {
+    it("detects symlink blobs (mode 120000) with --full-tree for repo-root paths and omits it for relative paths", async () => {
       const server = new FakeServer();
       registerShowTool(server as never);
       const show = server.tools.get("show")!.handler;
 
       mockGit("../real/target.txt");
       mockGit("18\n");
-      mockGit("120000 blob 111222\tlink.txt\n");
-      const res = await show({ ref: "HEAD", file: "link.txt", compact: true });
+      mockGit("120000 blob 111222\tsrc/link.txt\n");
+      const res = await show({ ref: "HEAD", file: "src/link.txt", compact: true });
       expectToolOutputMatchesSchema(GitShowSchema, res.structuredContent);
       expect(res.structuredContent).toMatchObject({
         objectType: "blob",
-        file: "link.txt",
+        file: "src/link.txt",
         isSymlink: true,
         fileContent: "../real/target.txt",
       });
       expect(res.content[0].text).toContain("[symlink]");
       expect(res.content[0].text).toContain("../real/target.txt");
+      expect(vi.mocked(git).mock.calls[2][0]).toEqual([
+        "ls-tree",
+        "--full-tree",
+        "HEAD",
+        "--",
+        "src/link.txt",
+      ]);
+
+      vi.mocked(git).mockReset();
+      mockGit("../real/target.txt");
+      mockGit("18\n");
+      mockGit("120000 blob 111222\tlink.txt\n");
+      const relRes = await show({ ref: "HEAD", file: "./link.txt", compact: true });
+      expectToolOutputMatchesSchema(GitShowSchema, relRes.structuredContent);
+      expect(relRes.structuredContent.isSymlink).toBe(true);
+      expect(vi.mocked(git).mock.calls[2][0]).toEqual(["ls-tree", "HEAD", "--", "./link.txt"]);
+    });
+
+    it("preserves multi-line tree and tag objects in compact mode and bounds oversized trees", async () => {
+      const server = new FakeServer();
+      registerShowTool(server as never);
+      const show = server.tools.get("show")!.handler;
+
+      const treeOutput =
+        "100644 blob aaa111\tREADME.md\n" +
+        "100644 blob bbb222\tpackage.json\n" +
+        "040000 tree ccc333\tsrc";
+      mockGit("tree\n");
+      mockGit(`${treeOutput}\n`);
+      mockGit("85\n");
+      const treeRes = await show({ ref: "HEAD^{tree}", compact: true });
+      expectToolOutputMatchesSchema(GitShowSchema, treeRes.structuredContent);
+      expect(treeRes.structuredContent.objectType).toBe("tree");
+      expect(treeRes.structuredContent.message).toBe(treeOutput);
+      expect(treeRes.structuredContent.fileContentTruncated).toBeUndefined();
+
+      const tagOutput =
+        "object abc1234\ntype commit\ntag v1.0\ntagger Alice\n\nRelease v1.0\nHighlights:\n- Fast";
+      mockGit("tag\n");
+      mockGit(`${tagOutput}\n`);
+      mockGit("92\n");
+      const tagRes = await show({ ref: "v1.0", compact: true });
+      expectToolOutputMatchesSchema(GitShowSchema, tagRes.structuredContent);
+      expect(tagRes.structuredContent.objectType).toBe("tag");
+      expect(tagRes.structuredContent.message).toBe(tagOutput);
+
+      const largeTree = Array.from(
+        { length: 80 },
+        (_, i) => `100644 blob abc${i}\tfile-${i}.ts`,
+      ).join("\n");
+      mockGit("tree\n");
+      mockGit(`${largeTree}\n`);
+      mockGit(`${largeTree.length}\n`);
+      const bigTreeRes = await show({ ref: "HEAD^{tree}", compact: true });
+      expectToolOutputMatchesSchema(GitShowSchema, bigTreeRes.structuredContent);
+      expect(bigTreeRes.structuredContent.fileContentTruncated).toBe(true);
+      expect(bigTreeRes.structuredContent.fileContentTotalLines).toBe(80);
+      expect(String(bigTreeRes.structuredContent.message)).toContain("lines omitted");
+      expect(bigTreeRes.content[0].text).toContain("[truncated, 80 lines]");
     });
 
     it("always compacts commit show output even when diff stats are compact", async () => {
