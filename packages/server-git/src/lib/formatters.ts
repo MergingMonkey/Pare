@@ -84,7 +84,7 @@ export function formatDiff(diff: GitDiffFull): string {
   const notices: string[] = [];
   if (diff.omittedLockfiles && diff.omittedLockfiles > 0) {
     notices.push(
-      `${diff.omittedLockfiles} lockfile/generated patch(es) omitted; pass file/files or compact: false to include.`,
+      `${diff.omittedLockfiles} lockfile patch(es) omitted; pass file/files or compact: false to include.`,
     );
   }
   if (diff.chunksTruncated) {

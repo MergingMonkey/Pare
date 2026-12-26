@@ -26,9 +26,6 @@ const LOCKFILE_BASENAMES = new Set([
   "go.sum",
 ]);
 
-/** Default generated files whose patches are omitted in compact `full=true` mode unless explicitly targeted. */
-const GENERATED_BASENAMES = new Set(["CHANGELOG.md"]);
-
 /** Per-file patch budget (in UTF-16 code units / approximate bytes) when `full=true && compact !== false`. */
 const DEFAULT_MAX_PATCH_BYTES_PER_FILE = 16 * 1024;
 
@@ -36,13 +33,19 @@ const DEFAULT_MAX_PATCH_BYTES_PER_FILE = 16 * 1024;
 const DEFAULT_MAX_TOTAL_PATCH_BYTES = 64 * 1024;
 
 function normalizePathForMatch(p: string): string {
-  return p.replace(/\\/g, "/").replace(/^\.\//, "");
+  return p.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
 }
 
-function getExcludedPatchReason(filePath: string): "lockfile" | "generated" | undefined {
+function isExplicitlyTargeted(filePath: string, normalizedTargets: string[]): boolean {
+  const normalized = normalizePathForMatch(filePath);
+  return normalizedTargets.some(
+    (target) => target.length > 0 && (normalized === target || normalized.startsWith(`${target}/`)),
+  );
+}
+
+function getExcludedPatchReason(filePath: string): "lockfile" | undefined {
   const base = filePath.split(/[\\/]/).pop() ?? filePath;
   if (LOCKFILE_BASENAMES.has(base)) return "lockfile";
-  if (GENERATED_BASENAMES.has(base)) return "generated";
   return undefined;
 }
 
@@ -64,7 +67,7 @@ export function attachDiffPatches(
   filePatches: string[],
   options: AttachDiffPatchesOptions,
 ): void {
-  const explicitSet = new Set(options.explicitFiles.map(normalizePathForMatch));
+  const normalizedTargets = options.explicitFiles.map(normalizePathForMatch);
   const maxPerFile = options.maxPatchBytesPerFile ?? DEFAULT_MAX_PATCH_BYTES_PER_FILE;
   const maxTotal = options.maxTotalPatchBytes ?? DEFAULT_MAX_TOTAL_PATCH_BYTES;
 
@@ -86,9 +89,9 @@ export function attachDiffPatches(
     }
 
     const isExplicit =
-      explicitSet.has(normalizePathForMatch(matchedFile.file)) ||
+      isExplicitlyTargeted(matchedFile.file, normalizedTargets) ||
       (matchedFile.oldFile !== undefined &&
-        explicitSet.has(normalizePathForMatch(matchedFile.oldFile)));
+        isExplicitlyTargeted(matchedFile.oldFile, normalizedTargets));
 
     if (options.filterLockfiles && !isExplicit) {
       const reason = getExcludedPatchReason(matchedFile.file);
@@ -155,12 +158,14 @@ export function attachDiffPatches(
         });
         keptChunks.push({ header: chunk.header, lines: truncated.text });
         totalPatchBytes += headerCost + truncated.text.length;
+        matchedFile.patchTruncated = true;
       } else if (keptChunks.length === 0) {
         matchedFile.patchOmitted = true;
         matchedFile.patchOmittedReason = "budget";
+      } else {
+        matchedFile.patchTruncated = true;
       }
 
-      matchedFile.patchTruncated = true;
       chunksTruncated = true;
       break;
     }
@@ -185,7 +190,7 @@ export function registerDiffTool(server: McpServer) {
     {
       title: "Git Diff",
       description:
-        "Returns file-level diff statistics as structured data. Use full=true for patch content.",
+        "Returns file-level diff statistics as compact strings by default (status, +/- counts, rename arrow, [binary]). Use full=true for patch content; in compact mode (default), full=true omits lockfile patches (unless targeted via file/files) and applies a 16 KiB/file & 64 KiB total budget. Pass compact: false for full structured stats or untruncated patches.",
       annotations: { readOnlyHint: true },
       inputSchema: {
         path: repoPathInput,

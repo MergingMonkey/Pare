@@ -69,7 +69,7 @@ export const GitDiffFileSchema = z.object({
   /** True when the patch body was intentionally omitted in compact full-diff mode. */
   patchOmitted: z.boolean().optional(),
   /** Reason the patch body was omitted. */
-  patchOmittedReason: z.enum(["lockfile", "generated", "budget"]).optional(),
+  patchOmittedReason: z.enum(["lockfile", "budget"]).optional(),
   /** True when the patch body was truncated to fit the byte budget. */
   patchTruncated: z.boolean().optional(),
   chunks: z
@@ -87,7 +87,7 @@ export type GitDiffFile = z.infer<typeof GitDiffFileSchema>;
 /** Zod schema for structured git diff output with per-file stats or compact strings. */
 export const GitDiffSchema = z.object({
   files: z.union([z.array(GitDiffFileSchema), z.array(z.string())]),
-  /** Count of lockfile/generated file patches omitted in full=true compact mode. */
+  /** Count of lockfile patches omitted in full=true compact mode. */
   omittedLockfiles: z.number().optional(),
   /** True when one or more patches were truncated or omitted due to the byte budget. */
   chunksTruncated: z.boolean().optional(),

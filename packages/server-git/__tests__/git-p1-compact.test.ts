@@ -145,7 +145,7 @@ describe("PR B1: git compact outputs & AJV validation", () => {
     });
 
     it.each([false, true])(
-      "omits lockfile/generated patches in full=true compact mode (atomicFull=%s) while keeping stats & notice",
+      "omits lockfile patches in full=true compact mode (atomicFull=%s) while keeping CHANGELOG.md, stats & notice",
       async (atomicFull) => {
         const server = new FakeServer();
         registerDiffTool(server as never);
@@ -170,7 +170,7 @@ describe("PR B1: git compact outputs & AJV validation", () => {
         const res = await diff({ full: true, atomicFull, compact: true });
         expectToolOutputMatchesSchema(GitDiffSchema, res.structuredContent);
 
-        expect(res.structuredContent.omittedLockfiles).toBe(2);
+        expect(res.structuredContent.omittedLockfiles).toBe(1);
         const files = res.structuredContent.files as Array<{
           file: string;
           additions: number;
@@ -188,15 +188,44 @@ describe("PR B1: git compact outputs & AJV validation", () => {
           patchOmittedReason: "lockfile",
         });
         expect(files[1].chunks).toBeUndefined();
-        expect(files[2]).toMatchObject({
-          file: "CHANGELOG.md",
-          patchOmitted: true,
-          patchOmittedReason: "generated",
-        });
+        // Hand-maintained CHANGELOG.md must remain included by default
+        expect(files[2].patchOmitted).toBeUndefined();
+        expect(files[2].chunks).toHaveLength(1);
         expect(res.content[0].text).toContain("[patch omitted: lockfile]");
-        expect(res.content[0].text).toContain("2 lockfile/generated patch(es) omitted");
+        expect(res.content[0].text).toContain("1 lockfile patch(es) omitted");
       },
     );
+
+    it("includes nested lockfile patch when a parent directory is explicitly targeted", () => {
+      const diff: GitDiffFull = {
+        files: [
+          { file: "packages/app/pnpm-lock.yaml", status: "modified", additions: 10, deletions: 5 },
+          {
+            file: "packages/other/pnpm-lock.yaml",
+            status: "modified",
+            additions: 10,
+            deletions: 5,
+          },
+        ],
+      };
+      const patches = [
+        "a/packages/app/pnpm-lock.yaml b/packages/app/pnpm-lock.yaml\n@@ -1,1 +1,1 @@\n-a\n+b\n",
+        "a/packages/other/pnpm-lock.yaml b/packages/other/pnpm-lock.yaml\n@@ -1,1 +1,1 @@\n-c\n+d\n",
+      ];
+
+      attachDiffPatches(diff, patches, {
+        filterLockfiles: true,
+        explicitFiles: ["packages/app/"],
+        applyBudget: false,
+      });
+
+      expectToolOutputMatchesSchema(GitDiffSchema, diff);
+      expect(diff.files[0].patchOmitted).toBeUndefined();
+      expect(diff.files[0].chunks).toHaveLength(1);
+      expect(diff.files[1].patchOmitted).toBe(true);
+      expect(diff.files[1].patchOmittedReason).toBe("lockfile");
+      expect(diff.omittedLockfiles).toBe(1);
+    });
 
     it.each([false, true])(
       "includes lockfile patch when explicitly targeted via file or compact: false (atomicFull=%s)",
@@ -271,8 +300,10 @@ describe("PR B1: git compact outputs & AJV validation", () => {
       expect(diff.chunksTruncated).toBe(true);
       expect(diff.files[0].patchTruncated).toBe(true);
       expect(diff.files[0].chunks?.[0].lines).toContain("... (truncated)");
+      // Fully omitted budget remainder sets patchOmitted without patchTruncated
       expect(diff.files[1].patchOmitted).toBe(true);
       expect(diff.files[1].patchOmittedReason).toBe("budget");
+      expect(diff.files[1].patchTruncated).toBeUndefined();
 
       const formatted = formatDiff(diff);
       expect(formatted).toContain("[patch truncated]");

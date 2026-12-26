@@ -20,7 +20,7 @@ export function registerBlameTool(server: McpServer) {
     {
       title: "Git Blame",
       description:
-        "Shows commit annotations for a file, grouped by commit. Returns structured blame data with deduplicated commit metadata (hash, author, email, date) and their attributed lines.",
+        "Shows commit annotations for a file, grouped by commit. Compact output (default) returns collision-safe short hashes, author, YYYY-MM-DD date, and compressed line ranges. Pass compact: false for full 40-char hashes, email, ISO dates, and per-line content.",
       annotations: { readOnlyHint: true },
       inputSchema: {
         path: repoPathInput,

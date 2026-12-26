@@ -26,7 +26,7 @@ export function registerBranchTool(server: McpServer) {
     {
       title: "Git Branch",
       description:
-        "Lists, creates, renames, or deletes branches. List mode returns `{ branches, current }`. Mutations (create/delete/rename/setUpstream) return a compact confirmation `{ success, action, ... }` instead of the full listing — call again without a mutation param to list. When several mutations are combined in one call, the confirmation describes the last one performed. Pass `path` to target a specific repo or worktree — when omitted, operates on the server's own working directory, not the caller's (see #876).",
+        "Lists, creates, renames, or deletes branches. List mode returns compact branch-name strings + `current` by default; pass `compact: false` or `mergedInto` for full tracking/merge metadata. Mutations (create/delete/rename/setUpstream) return a compact confirmation `{ success, action, ... }` instead of the full listing — call again without a mutation param to list. When several mutations are combined in one call, the confirmation describes the last one performed. Pass `path` to target a specific repo or worktree — when omitted, operates on the server's own working directory, not the caller's (see #876).",
       annotations: { readOnlyHint: true },
       inputSchema: {
         path: repoPathInput,

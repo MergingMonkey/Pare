@@ -463,7 +463,7 @@ describe("formatDiff (expanded)", () => {
     expect(output).toContain("logo.png +0 -0 [binary]");
     expect(output).toContain("pnpm-lock.yaml +120 -80 [patch omitted: lockfile]");
     expect(output).toContain("src/huge.ts +900 -10 [patch truncated]");
-    expect(output).toContain("1 lockfile/generated patch(es) omitted");
+    expect(output).toContain("1 lockfile patch(es) omitted");
     expect(output).toContain("Patch output truncated to fit budget");
   });
 });

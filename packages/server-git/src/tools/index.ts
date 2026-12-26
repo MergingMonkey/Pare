@@ -51,7 +51,8 @@ const TOOL_DEFS: Array<{
   },
   {
     name: "log",
-    description: "Returns commit history as structured data.",
+    description:
+      'Returns commit history as compact "hashShort message (refs)" strings by default. Pass compact: false for full commit metadata (40-char hash, author, date, message, body).',
     register: registerLogTool,
   },
   {
@@ -63,12 +64,13 @@ const TOOL_DEFS: Array<{
   {
     name: "diff",
     description:
-      "Returns file-level diff statistics as structured data. Use full=true for patch content.",
+      "Returns file-level diff statistics as compact strings by default (status, +/- counts, rename arrow, [binary]). Use full=true for patch content; in compact mode (default), full=true omits lockfile patches (unless targeted via file/files) and applies a 16 KiB/file & 64 KiB total budget. Pass compact: false for full structured stats or untruncated patches.",
     register: registerDiffTool,
   },
   {
     name: "branch",
-    description: "Lists, creates, renames, or deletes branches. Returns structured branch data.",
+    description:
+      "Lists, creates, renames, or deletes branches. List mode returns compact branch-name strings + `current` by default; pass `compact: false` or `mergedInto` for full tracking/merge metadata.",
     register: registerBranchTool,
   },
   {
@@ -133,7 +135,7 @@ const TOOL_DEFS: Array<{
   {
     name: "blame",
     description:
-      "Shows commit annotations for a file, grouped by commit. Returns structured blame data with deduplicated commit metadata (hash, author, email, date) and their attributed lines.",
+      "Shows commit annotations for a file, grouped by commit. Compact output (default) returns collision-safe short hashes, author, YYYY-MM-DD date, and compressed line ranges. Pass compact: false for full 40-char hashes, email, ISO dates, and per-line content.",
     register: registerBlameTool,
   },
   {

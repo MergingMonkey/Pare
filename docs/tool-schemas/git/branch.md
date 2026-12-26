@@ -1,65 +1,46 @@
 # git > branch
 
-Lists, creates, or deletes branches. Returns structured branch data.
+Lists, creates, renames, or deletes branches. List mode returns compact branch-name strings + `current` by default (`compact !== false` and `mergedInto` unset).
 
-**Command**: `git branch` (with `-a` for all, `git checkout -b` for create, `git branch -d` for delete)
+**Command**: `git branch -vv` (with `-a` for all, `git branch <name>` for create, `git branch -d` for delete)
 
 ## Input Parameters
 
-| Parameter | Type    | Default | Description                                                |
-| --------- | ------- | ------- | ---------------------------------------------------------- |
-| `path`    | string  | cwd     | Repository path                                            |
-| `create`  | string  | --      | Create a new branch with this name                         |
-| `delete`  | string  | --      | Delete branch with this name                               |
-| `all`     | boolean | `false` | Include remote branches                                    |
-| `compact` | boolean | `true`  | Auto-compact when structured output exceeds raw CLI tokens |
+| Parameter    | Type    | Default | Description                                                                                                |
+| ------------ | ------- | ------- | ---------------------------------------------------------------------------------------------------------- |
+| `path`       | string  | cwd     | Repository path                                                                                            |
+| `create`     | string  | --      | Create a new branch with this name                                                                         |
+| `delete`     | string  | --      | Delete branch with this name                                                                               |
+| `all`        | boolean | `false` | Include remote branches                                                                                    |
+| `mergedInto` | string  | --      | Add `merged`/`unmerged` safe-delete metadata per branch (always forces full branch objects, never compact) |
+| `compact`    | boolean | `true`  | Return compact branch-name strings (default). Set `false` for full tracking/lastCommit metadata            |
 
 ## Success — List Branches
 
 <table>
-<tr><th></th><th>Standard CLI Output</th><th>Pare Response</th></tr>
+<tr><th></th><th>Pare Compact (default)</th><th>Pare Full (`compact: false` or `mergedInto`)</th></tr>
 <tr>
-<td><strong>Full</strong></td>
+<td><strong>Output</strong></td>
 <td>
-
-~60 tokens
-
-```
-  develop
-  feature/auth
-* main
-  release/v1.0
-```
-
-</td>
-<td>
-
-~70 tokens
 
 ```json
 {
-  "branches": [
-    { "name": "develop", "current": false },
-    { "name": "feature/auth", "current": false },
-    { "name": "main", "current": true },
-    { "name": "release/v1.0", "current": false }
-  ],
+  "branches": ["develop", "feature/auth", "main", "release/v1.0"],
   "current": "main"
 }
 ```
 
 </td>
-</tr>
-<tr>
-<td><strong>Compact</strong></td>
-<td><em>n/a</em></td>
 <td>
-
-~30 tokens
 
 ```json
 {
-  "branches": ["develop", "feature/auth", "main", "release/v1.0"],
+  "branches": [
+    { "name": "develop", "current": false, "upstream": "origin/develop", "lastCommit": "111aaaa" },
+    { "name": "feature/auth", "current": false, "merged": true, "unmerged": 0 },
+    { "name": "main", "current": true, "upstream": "origin/main", "lastCommit": "abc1234" },
+    { "name": "release/v1.0", "current": false }
+  ],
   "current": "main"
 }
 ```
@@ -126,20 +107,17 @@ Deleted branch feature/auth (was a1b2c3d).
 
 ## Token Savings
 
-| Scenario         | CLI Tokens | Pare Full | Pare Compact | Savings |
-| ---------------- | ---------- | --------- | ------------ | ------- |
-| 4 local branches | ~60        | ~70       | ~30          | 50%\*   |
-| 20 branches (-a) | ~300       | ~350      | ~100         | 67%\*   |
+Measured against `git branch -vv -a` in `MergingMonkey/Pare` (`estimateTokens` = `Math.ceil(len / 4)`):
 
-\*Full mode may be slightly larger than CLI for small branch lists; compact mode provides the savings.
+| Fixture         | Before (`SC / content / Total`) | After (`SC / content / Total`) | Saved  |
+| --------------- | ------------------------------- | ------------------------------ | ------ |
+| `branch -vv -a` | 98 / 29 / **127**               | 37 / 26 / **63**               | -50.4% |
 
 ## Notes
 
 - Create uses `git branch <name>` and only switches when `switchAfterCreate` is set
 - Delete uses `git branch -d` (safe delete); branches with unmerged changes will error
-- Mutations return `{ success, action, ... }` and omit `branches` / `current`; list mode
-  returns `{ branches, current }` and omits the mutation fields
-- When several mutations are combined in one call, the confirmation describes the last one
-  performed (rename -> setUpstream -> create -> delete)
-- Compact mode reduces branches to a simple string array, dropping `current` and `upstream` metadata per branch
-- The `current` field at the top level always identifies the active branch
+- Mutations return `{ success, action, ... }` and omit `branches` / `current`; list mode returns `{ branches, current }` and omits mutation fields
+- When several mutations are combined in one call, the confirmation describes the last one performed (rename -> setUpstream -> create -> delete)
+- Compact mode (`compact !== false` when `mergedInto` is unset) always activates via `alwaysCompact`, reducing `branches` to a string array while keeping top-level `current`
+- Setting `mergedInto` forces full branch objects so `merged`/`unmerged` safe-delete metadata is never compacted away
