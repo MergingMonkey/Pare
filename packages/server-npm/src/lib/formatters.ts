@@ -1,6 +1,9 @@
+import { compactStreamFields } from "@paretools/shared";
 import type {
   NpmInstall,
   NpmAudit,
+  NpmAuditSummary,
+  NpmAuditVuln,
   NpmOutdated,
   NpmList,
   NpmListDep,
@@ -58,37 +61,125 @@ export function formatInstall(data: NpmInstall, duration?: number): string {
   return lines.join("\n");
 }
 
+/** Maximum number of vulnerability entries kept in compact audit output. */
+export const COMPACT_AUDIT_MAX_VULNS = 20;
+
+/** Maximum title length retained in compact audit output when no CVE is present. */
+export const COMPACT_AUDIT_TITLE_MAX = 80;
+
+const SEVERITY_RANK: Record<NpmAuditVuln["severity"], number> = {
+  critical: 0,
+  high: 1,
+  moderate: 2,
+  low: 3,
+  info: 4,
+};
+
+function computeAuditSummary(vulnerabilities: NpmAuditVuln[]): NpmAuditSummary {
+  const summary: NpmAuditSummary = {
+    total: vulnerabilities.length,
+    critical: 0,
+    high: 0,
+    moderate: 0,
+    low: 0,
+    info: 0,
+  };
+  for (const v of vulnerabilities) {
+    summary[v.severity]++;
+  }
+  return summary;
+}
+
+function truncateAuditTitle(title: string): string {
+  return title.length > COMPACT_AUDIT_TITLE_MAX
+    ? `${title.slice(0, COMPACT_AUDIT_TITLE_MAX - 1)}…`
+    : title;
+}
+
+/**
+ * Compact audit: computes full severity counts across ALL parsed findings
+ * BEFORE sorting by severity (critical → high → moderate → low → info) and
+ * capping at {@link COMPACT_AUDIT_MAX_VULNS} entries. Retains `name`,
+ * `severity`, `fixAvailable`, `range` (when present), and `cve` (when present).
+ * When `cve` is absent, retains `url` (e.g. GHSA link) and a concise `title`
+ * (capped at {@link COMPACT_AUDIT_TITLE_MAX} chars) so non-CVE advisories stay
+ * identifiable and actionable. Drops `cwe` (and `url`/`title` when `cve` is
+ * present). Follows the `compactTrivyScanMap` precedent.
+ */
+export function compactAuditMap(data: NpmAudit): NpmAudit {
+  const all = data.vulnerabilities;
+  const summary = computeAuditSummary(all);
+  const sorted = [...all].sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity]);
+  const kept = sorted.slice(0, COMPACT_AUDIT_MAX_VULNS).map((v) => ({
+    name: v.name,
+    severity: v.severity,
+    fixAvailable: v.fixAvailable,
+    ...(v.range ? { range: v.range } : {}),
+    ...(v.cve
+      ? { cve: v.cve }
+      : {
+          ...(v.title ? { title: truncateAuditTitle(v.title) } : {}),
+          ...(v.url ? { url: v.url } : {}),
+        }),
+  }));
+  const omitted = all.length - kept.length;
+  return {
+    ...(data.packageManager ? { packageManager: data.packageManager } : {}),
+    vulnerabilities: kept,
+    summary,
+    ...(omitted > 0 ? { vulnerabilitiesTruncated: true, omittedVulnerabilityCount: omitted } : {}),
+  };
+}
+
 /** Formats structured npm audit data into a human-readable vulnerability report. */
 export function formatAudit(data: NpmAudit): string {
-  const total = data.vulnerabilities.length;
-  if (total === 0) return "No vulnerabilities found.";
-
-  const critical = data.vulnerabilities.filter((v) => v.severity === "critical").length;
-  const high = data.vulnerabilities.filter((v) => v.severity === "high").length;
-  const moderate = data.vulnerabilities.filter((v) => v.severity === "moderate").length;
-  const low = data.vulnerabilities.filter((v) => v.severity === "low").length;
+  const summary = data.summary ?? computeAuditSummary(data.vulnerabilities);
+  if (summary.total === 0) return "No vulnerabilities found.";
 
   const lines = [
-    `${total} vulnerabilities (${critical} critical, ${high} high, ${moderate} moderate, ${low} low)`,
+    `${summary.total} vulnerabilities (${summary.critical} critical, ${summary.high} high, ${summary.moderate} moderate, ${summary.low} low${summary.info > 0 ? `, ${summary.info} info` : ""})`,
   ];
   for (const v of data.vulnerabilities) {
-    const cveInfo = v.cve ? ` [${v.cve}]` : "";
+    const titlePart = v.title ? `: ${v.title}` : "";
+    const rangePart = v.range ? ` (${v.range})` : "";
+    const idInfo = v.cve ? ` [${v.cve}]` : v.url ? ` [${v.url}]` : "";
     lines.push(
-      `  [${v.severity}] ${v.name}: ${v.title}${cveInfo}${v.fixAvailable ? " (fix available)" : ""}`,
+      `  [${v.severity}] ${v.name}${rangePart}${titlePart}${idInfo}${v.fixAvailable ? " (fix available)" : ""}`,
+    );
+  }
+  if (data.vulnerabilitiesTruncated && data.omittedVulnerabilityCount) {
+    lines.push(
+      `  ... and ${data.omittedVulnerabilityCount} more vulnerabilities (compact: false for full list)`,
     );
   }
   return lines.join("\n");
 }
 
+/** Compact outdated: emit `"pkg: current → wanted (latest)"` strings with total count. */
+export function compactOutdatedMap(data: NpmOutdated): NpmOutdated {
+  const packages = data.packages.map((p) =>
+    typeof p === "string" ? p : `${p.name}: ${p.current} → ${p.wanted} (${p.latest})`,
+  );
+  return {
+    ...(data.packageManager ? { packageManager: data.packageManager } : {}),
+    packages,
+    count: packages.length,
+  };
+}
+
 /** Formats structured npm outdated data into a human-readable list of packages needing updates. */
 export function formatOutdated(data: NpmOutdated): string {
-  const total = data.packages.length;
+  const total = data.count ?? data.packages.length;
   if (total === 0) return "All packages are up to date.";
 
   const lines = [`${total} outdated packages:`];
   for (const p of data.packages) {
-    const homepage = p.homepage ? ` (${p.homepage})` : "";
-    lines.push(`  ${p.name}: ${p.current} → ${p.wanted} (latest: ${p.latest})${homepage}`);
+    if (typeof p === "string") {
+      lines.push(`  ${p}`);
+    } else {
+      const homepage = p.homepage ? ` (${p.homepage})` : "";
+      lines.push(`  ${p.name}: ${p.current} → ${p.wanted} (latest: ${p.latest})${homepage}`);
+    }
   }
   return lines.join("\n");
 }
@@ -124,6 +215,17 @@ export function formatList(data: NpmList): string {
   return lines.join("\n");
 }
 
+/** Compact run: preserve exit/status fields and truncate stdout/stderr via shared budget. */
+export function compactRunMap(data: NpmRun): NpmRun {
+  return {
+    ...(data.packageManager ? { packageManager: data.packageManager } : {}),
+    exitCode: data.exitCode,
+    success: data.success,
+    timedOut: data.timedOut,
+    ...compactStreamFields(data.stdout, data.stderr),
+  };
+}
+
 /** Formats structured npm run output into a human-readable script execution summary. */
 export function formatRun(data: NpmRun, script?: string, duration?: number): string {
   const scriptName = script ?? "unknown";
@@ -140,10 +242,34 @@ export function formatRun(data: NpmRun, script?: string, duration?: number): str
   if (data.stdout) {
     lines.push("", "stdout:", data.stdout);
   }
+  if (data.stdoutTruncated) {
+    const total = data.stdoutTotalLines ? `: ${data.stdoutTotalLines} total lines` : "";
+    lines.push(`  [stdout truncated${total}; re-run with compact:false for full output]`);
+  }
   if (data.stderr) {
     lines.push("", "stderr:", data.stderr);
   }
+  if (data.stderrTruncated) {
+    const total = data.stderrTotalLines ? `: ${data.stderrTotalLines} total lines` : "";
+    lines.push(`  [stderr truncated${total}; re-run with compact:false for full output]`);
+  }
   return lines.join("\n");
+}
+
+/**
+ * Compact test: preserve exit/status fields and pre-truncation `testResults`,
+ * and truncate stdout/stderr via shared budget. Callers MUST compute
+ * `data.testResults` on full raw streams before invoking this mapper.
+ */
+export function compactTestMap(data: NpmTest): NpmTest {
+  return {
+    ...(data.packageManager ? { packageManager: data.packageManager } : {}),
+    exitCode: data.exitCode,
+    success: data.success,
+    timedOut: data.timedOut,
+    ...(data.testResults ? { testResults: data.testResults } : {}),
+    ...compactStreamFields(data.stdout, data.stderr),
+  };
 }
 
 /** Formats structured npm test output into a human-readable test result summary. */
@@ -167,8 +293,16 @@ export function formatTest(data: NpmTest, duration?: number): string {
   if (data.stdout) {
     lines.push("", "stdout:", data.stdout);
   }
+  if (data.stdoutTruncated) {
+    const total = data.stdoutTotalLines ? `: ${data.stdoutTotalLines} total lines` : "";
+    lines.push(`  [stdout truncated${total}; re-run with compact:false for full output]`);
+  }
   if (data.stderr) {
     lines.push("", "stderr:", data.stderr);
+  }
+  if (data.stderrTruncated) {
+    const total = data.stderrTotalLines ? `: ${data.stderrTotalLines} total lines` : "";
+    lines.push(`  [stderr truncated${total}; re-run with compact:false for full output]`);
   }
   return lines.join("\n");
 }
@@ -437,12 +571,16 @@ export function formatNvm(
       lines.push(`  ${alias} -> ${target}`);
     }
   }
-  if (data.versions.length > 0) {
+  if (data.versions && data.versions.length > 0) {
     lines.push(`Installed (${data.versions.length}):`);
     for (const v of data.versions) {
-      const marker = v.version === data.current ? " (current)" : "";
-      const ltsTag = v.lts ? ` [LTS: ${v.lts}]` : "";
-      lines.push(`  ${v.version}${ltsTag}${marker}`);
+      if (typeof v === "string") {
+        lines.push(`  ${v}`);
+      } else {
+        const marker = v.version === data.current ? " (current)" : "";
+        const ltsTag = v.lts ? ` [LTS: ${v.lts}]` : "";
+        lines.push(`  ${v.version}${ltsTag}${marker}`);
+      }
     }
   } else {
     lines.push("No versions installed.");
@@ -461,6 +599,15 @@ export function formatNvmVersion(data: NvmResult): string {
   return `Resolved "${data.requestedVersion}" -> ${data.resolvedVersion}`;
 }
 
+/** Compact nvm ls-remote: emit `"v20.19.0 (iron)"` or `"v20.19.0"` strings. */
+export function compactNvmLsRemoteMap(data: NvmLsRemote): NvmLsRemote {
+  return {
+    versions: data.versions.map((v) =>
+      typeof v === "string" ? v : v.lts ? `${v.version} (${v.lts})` : v.version,
+    ),
+  };
+}
+
 /** Formats nvm ls-remote output into a human-readable version list. */
 export function formatNvmLsRemote(data: NvmLsRemote): string {
   const total = data.versions.length;
@@ -468,10 +615,24 @@ export function formatNvmLsRemote(data: NvmLsRemote): string {
 
   const lines = [`${total} available versions:`];
   for (const v of data.versions) {
-    const ltsTag = v.lts ? ` (LTS: ${v.lts})` : "";
-    lines.push(`  ${v.version}${ltsTag}`);
+    if (typeof v === "string") {
+      lines.push(`  ${v}`);
+    } else {
+      const ltsTag = v.lts ? ` (LTS: ${v.lts})` : "";
+      lines.push(`  ${v.version}${ltsTag}`);
+    }
   }
   return lines.join("\n");
+}
+
+/** Compact nvm exec: preserve version/exitCode/success and truncate streams via shared budget. */
+export function compactNvmExecMap(data: NvmExec): NvmExec {
+  return {
+    version: data.version,
+    exitCode: data.exitCode,
+    success: data.success,
+    ...compactStreamFields(data.stdout, data.stderr),
+  };
 }
 
 /** Formats nvm exec output into a human-readable execution summary. */
@@ -481,8 +642,16 @@ export function formatNvmExec(data: NvmExec): string {
   if (data.stdout) {
     lines.push("", "stdout:", data.stdout);
   }
+  if (data.stdoutTruncated) {
+    const total = data.stdoutTotalLines ? `: ${data.stdoutTotalLines} total lines` : "";
+    lines.push(`  [stdout truncated${total}; re-run with compact:false for full output]`);
+  }
   if (data.stderr) {
     lines.push("", "stderr:", data.stderr);
+  }
+  if (data.stderrTruncated) {
+    const total = data.stderrTotalLines ? `: ${data.stderrTotalLines} total lines` : "";
+    lines.push(`  [stderr truncated${total}; re-run with compact:false for full output]`);
   }
   return lines.join("\n");
 }

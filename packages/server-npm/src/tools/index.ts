@@ -29,29 +29,32 @@ const TOOL_DEFS: Array<{
   },
   {
     name: "audit",
-    description: "Runs npm/pnpm/yarn audit and returns structured vulnerability data.",
+    description:
+      "Runs npm/pnpm/yarn audit and returns structured vulnerability data. Compact default returns full severity summary and top 20 prioritized vulnerabilities (critical→info) with vulnerabilitiesTruncated (compact: false for full details).",
     register: registerAuditTool,
   },
   {
     name: "outdated",
-    description: "Checks for outdated packages and returns structured update information.",
+    description:
+      'Checks for outdated packages. Compact default returns "pkg: current → wanted (latest)" strings and count (compact: false for full objects).',
     register: registerOutdatedTool,
   },
   {
     name: "list",
-    description: "Lists installed packages as structured dependency data.",
+    description:
+      "Lists installed packages. Compact default returns dependencyCount, problems, and up to 20 flattened top-level dependencies (compact: false for full tree).",
     register: registerListTool,
   },
   {
     name: "run",
     description:
-      "Runs a package.json script and returns structured output with exit code, stdout, stderr, and duration.",
+      "Runs a package.json script and returns exit code and output. Compact default truncates long stdout/stderr (40 head / 10 tail lines, 8 KiB cap; compact: false for full streams).",
     register: registerRunTool,
   },
   {
     name: "test",
     description:
-      "Runs npm/pnpm/yarn test and returns structured output with exit code, stdout, stderr, and duration.",
+      "Runs npm/pnpm/yarn test and returns exit code, parsed testResults, and output. Compact default truncates long stdout/stderr after parsing testResults (40 head / 10 tail lines, 8 KiB cap; compact: false for full streams).",
     register: registerTestTool,
   },
   {
@@ -61,17 +64,20 @@ const TOOL_DEFS: Array<{
   },
   {
     name: "info",
-    description: "Shows detailed package metadata from the npm registry.",
+    description:
+      "Shows package metadata from the npm registry. Compact default returns summary counts instead of full dependency/version lists (compact: false for full metadata).",
     register: registerInfoTool,
   },
   {
     name: "search",
-    description: "Searches the npm registry for packages matching a query.",
+    description:
+      "Searches the npm registry. Compact default returns name, version, and description per package (compact: false for full metadata).",
     register: registerSearchTool,
   },
   {
     name: "nvm",
-    description: "Manages Node.js versions via nvm.",
+    description:
+      "Manages Node.js versions via nvm. Compact default truncates exec streams and returns compact version strings for ls-remote (compact: false for full output).",
     register: registerNvmTool,
   },
 ];

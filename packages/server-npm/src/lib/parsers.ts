@@ -2,6 +2,7 @@ import type {
   NpmInstall,
   NpmAudit,
   NpmOutdated,
+  NpmOutdatedItem,
   NpmList,
   NpmListDep,
   NpmRun,
@@ -10,6 +11,7 @@ import type {
   NpmInfo,
   NpmSearch,
   NvmResult,
+  NvmVersionEntry,
   NvmLsRemote,
   NvmExec,
 } from "../schemas/index.js";
@@ -990,7 +992,7 @@ export function parseYarnOutdatedJson(jsonStr: string): NpmOutdated {
   }
 
   // Yarn Classic NDJSON table format
-  const packages: NpmOutdated["packages"] = [];
+  const packages: NpmOutdatedItem[] = [];
   for (const line of jsonStr.split("\n")) {
     const trimmed = line.trim();
     if (!trimmed) continue;
@@ -1095,7 +1097,7 @@ function normalizeIsoDate(raw: string): string | undefined {
  * @param currentOutput - stdout from `nvm current` (used as fallback for current version)
  */
 export function parseNvmOutput(listOutput: string, currentOutput: string): NvmResult {
-  const versions: NvmResult["versions"] = [];
+  const versions: NvmVersionEntry[] = [];
   let current = "";
   let defaultVersion: string | undefined;
   const aliases: Record<string, string> = {};
@@ -1194,7 +1196,7 @@ export function parseNvmLsRemoteOutput(
   stdout: string,
   majorVersionsLimit: number = 4,
 ): NvmLsRemote {
-  const allVersions: NvmLsRemote["versions"] = [];
+  const allVersions: NvmVersionEntry[] = [];
 
   for (const line of stdout.split("\n")) {
     const trimmed = line.trim();

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { PareErrorSchema } from "@paretools/shared";
+import { PareErrorSchema, CompactStreamSchemaFields } from "@paretools/shared";
 
 /** Reusable schema field indicating which package manager was used. */
 const packageManagerField = z
@@ -55,18 +55,49 @@ export type NpmInstall = z.infer<typeof NpmInstallSchema>;
 export const NpmAuditVulnSchema = z.object({
   name: z.string(),
   severity: z.enum(["critical", "high", "moderate", "low", "info"]),
-  title: z.string(),
-  url: z.string().optional(),
-  range: z.string().optional(),
+  title: z
+    .string()
+    .optional()
+    .describe("Advisory title (in compact mode, retained capped at 80 chars when cve is absent)"),
+  url: z
+    .string()
+    .optional()
+    .describe("Advisory URL (e.g. GHSA link; in compact mode, retained when cve is absent)"),
+  range: z.string().optional().describe("Vulnerable semver range"),
   fixAvailable: z.boolean(),
   cve: z.string().optional().describe("CVE identifier for cross-referencing"),
   cwe: z.array(z.string()).optional().describe("CWE identifiers for weakness classification"),
 });
 
+export type NpmAuditVuln = z.infer<typeof NpmAuditVulnSchema>;
+
+/** Full severity counts computed across all parsed audit findings before any compact cap. */
+export const NpmAuditSummarySchema = z.object({
+  total: z.number(),
+  critical: z.number(),
+  high: z.number(),
+  moderate: z.number(),
+  low: z.number(),
+  info: z.number(),
+});
+
+export type NpmAuditSummary = z.infer<typeof NpmAuditSummarySchema>;
+
 /** Zod schema for structured npm audit output with vulnerability list. */
 export const NpmAuditSchema = z.object({
   packageManager: packageManagerField,
   vulnerabilities: z.array(NpmAuditVulnSchema),
+  summary: NpmAuditSummarySchema.optional().describe(
+    "Full severity counts across all parsed vulnerabilities (computed before compact capping)",
+  ),
+  vulnerabilitiesTruncated: z
+    .boolean()
+    .optional()
+    .describe("True when vulnerabilities list was capped in compact output"),
+  omittedVulnerabilityCount: z
+    .number()
+    .optional()
+    .describe("Number of lower-severity vulnerabilities omitted from compact output"),
 });
 
 export type NpmAudit = z.infer<typeof NpmAuditSchema>;
@@ -95,10 +126,16 @@ export const NpmOutdatedEntrySchema = z.object({
   homepage: z.string().optional(),
 });
 
+export type NpmOutdatedItem = z.infer<typeof NpmOutdatedEntrySchema>;
+
 /** Zod schema for structured npm outdated output with a list of packages needing updates. */
 export const NpmOutdatedSchema = z.object({
   packageManager: packageManagerField,
-  packages: z.array(NpmOutdatedEntrySchema),
+  packages: z.union([z.array(NpmOutdatedEntrySchema), z.array(z.string())]),
+  count: z
+    .number()
+    .optional()
+    .describe("Total number of outdated packages (set in compact output)"),
 });
 
 export type NpmOutdated = z.infer<typeof NpmOutdatedSchema>;
@@ -156,10 +193,17 @@ export type NpmList = z.infer<typeof NpmListSchema>;
 export const NpmRunSchema = z.object({
   packageManager: packageManagerField,
   exitCode: z.number().describe("Process exit code (0 = success)"),
-  stdout: z.string().describe("Standard output from the script"),
-  stderr: z.string().describe("Standard error from the script"),
+  stdout: z
+    .string()
+    .optional()
+    .describe("Standard output from the script (omitted when empty in compact mode)"),
+  stderr: z
+    .string()
+    .optional()
+    .describe("Standard error from the script (omitted when empty in compact mode)"),
   success: z.boolean().describe("Whether the script exited with code 0"),
   timedOut: z.boolean().describe("Whether the script was killed due to timeout"),
+  ...CompactStreamSchemaFields,
 });
 
 export type NpmRun = z.infer<typeof NpmRunSchema>;
@@ -176,13 +220,20 @@ export const TestResultsSchema = z.object({
 export const NpmTestSchema = z.object({
   packageManager: packageManagerField,
   exitCode: z.number().describe("Process exit code (0 = success)"),
-  stdout: z.string().describe("Standard output from the test run"),
-  stderr: z.string().describe("Standard error from the test run"),
+  stdout: z
+    .string()
+    .optional()
+    .describe("Standard output from the test run (omitted when empty in compact mode)"),
+  stderr: z
+    .string()
+    .optional()
+    .describe("Standard error from the test run (omitted when empty in compact mode)"),
   success: z.boolean().describe("Whether tests passed (exit code 0)"),
   timedOut: z.boolean().describe("Whether the test run timed out"),
   testResults: TestResultsSchema.optional().describe(
     "Parsed test counts from known frameworks (jest, vitest, mocha) — best-effort",
   ),
+  ...CompactStreamSchemaFields,
 });
 
 export type NpmTest = z.infer<typeof NpmTestSchema>;
@@ -291,12 +342,23 @@ export const NvmVersionEntrySchema = z.object({
     .describe("LTS release name if this is an LTS version (e.g., 'hydrogen', 'iron')"),
 });
 
-/** Zod schema for structured nvm output with current version and installed versions list. */
+export type NvmVersionEntry = z.infer<typeof NvmVersionEntrySchema>;
+
+/**
+ * Unified Zod schema for structured nvm output across all 5 actions
+ * (`list`, `current`, `ls-remote`, `exec`, `version`).
+ *
+ * Declared as a single flat object with optional fields because the MCP SDK
+ * does not support top-level union output schemas.
+ */
 export const NvmResultSchema = z.object({
-  current: z.string().describe("Currently active Node.js version"),
+  current: z.string().optional().describe("Currently active Node.js version"),
   versions: z
-    .array(NvmVersionEntrySchema)
-    .describe("List of installed Node.js versions with optional LTS tags"),
+    .array(z.union([NvmVersionEntrySchema, z.string()]))
+    .optional()
+    .describe(
+      "Installed or available remote Node.js versions (compact strings for ls-remote in compact mode)",
+    ),
   resolvedVersion: z
     .string()
     .optional()
@@ -311,6 +373,21 @@ export const NvmResultSchema = z.object({
     .string()
     .optional()
     .describe("Node.js version required by .nvmrc file in the project directory"),
+  version: z.string().optional().describe("Node.js version used for execution (`action: exec`)"),
+  exitCode: z.number().optional().describe("Process exit code (0 = success) (`action: exec`)"),
+  stdout: z
+    .string()
+    .optional()
+    .describe("Standard output from the command (omitted when empty in compact mode)"),
+  stderr: z
+    .string()
+    .optional()
+    .describe("Standard error from the command (omitted when empty in compact mode)"),
+  success: z
+    .boolean()
+    .optional()
+    .describe("Whether the command exited with code 0 (`action: exec`)"),
+  ...CompactStreamSchemaFields,
 });
 
 export type NvmResult = z.infer<typeof NvmResultSchema>;
@@ -327,8 +404,10 @@ export const NvmRemoteVersionSchema = z.object({
 /** Zod schema for nvm ls-remote output. */
 export const NvmLsRemoteSchema = z.object({
   versions: z
-    .array(NvmRemoteVersionSchema)
-    .describe("Available remote Node.js versions (filtered to recent major releases)"),
+    .array(z.union([NvmRemoteVersionSchema, z.string()]))
+    .describe(
+      "Available remote Node.js versions (filtered to recent major releases; compact strings in compact mode)",
+    ),
 });
 
 export type NvmLsRemote = z.infer<typeof NvmLsRemoteSchema>;
@@ -337,9 +416,16 @@ export type NvmLsRemote = z.infer<typeof NvmLsRemoteSchema>;
 export const NvmExecSchema = z.object({
   version: z.string().describe("Node.js version used for execution"),
   exitCode: z.number().describe("Process exit code (0 = success)"),
-  stdout: z.string().describe("Standard output from the command"),
-  stderr: z.string().describe("Standard error from the command"),
+  stdout: z
+    .string()
+    .optional()
+    .describe("Standard output from the command (omitted when empty in compact mode)"),
+  stderr: z
+    .string()
+    .optional()
+    .describe("Standard error from the command (omitted when empty in compact mode)"),
   success: z.boolean().describe("Whether the command exited with code 0"),
+  ...CompactStreamSchemaFields,
 });
 
 export type NvmExec = z.infer<typeof NvmExecSchema>;

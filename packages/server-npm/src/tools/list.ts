@@ -24,7 +24,8 @@ export function registerListTool(server: McpServer) {
       title: "List Packages",
       description:
         "Lists installed packages as structured dependency data. " +
-        "Auto-detects package manager via lock files (pnpm-lock.yaml → pnpm, yarn.lock → yarn, otherwise npm).",
+        "Auto-detects package manager via lock files (pnpm-lock.yaml → pnpm, yarn.lock → yarn, otherwise npm). " +
+        "Compact by default (`compact: true`): returns total `dependencyCount`, `problems`, and up to 20 flattened top-level dependencies with `omittedDependencyCount`. Pass `compact: false` for the full tree.",
       annotations: { readOnlyHint: true },
       inputSchema: {
         path: projectPathInput,
@@ -155,6 +156,8 @@ export function registerListTool(server: McpServer) {
         compactListMap,
         formatListCompact,
         compact === false,
+        NpmListSchema,
+        { alwaysCompact: true },
       );
     },
   );

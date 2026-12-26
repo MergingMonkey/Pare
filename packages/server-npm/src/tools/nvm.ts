@@ -8,6 +8,7 @@ import {
   assertNoFlagInjection,
   assertAllowedByPolicy,
   INPUT_LIMITS,
+  compactInput,
 } from "@paretools/shared";
 import {
   parseNvmOutput,
@@ -20,6 +21,8 @@ import {
   formatNvmLsRemote,
   formatNvmExec,
   formatNvmVersion,
+  compactNvmExecMap,
+  compactNvmLsRemoteMap,
 } from "../lib/formatters.js";
 import { NvmResultSchema } from "../schemas/index.js";
 
@@ -34,6 +37,7 @@ export function registerNvmTool(server: McpServer) {
         "Supports listing installed versions, showing the current version, listing remote versions, " +
         "and executing commands with a specific Node.js version. " +
         "Supports both Unix nvm and nvm-windows. " +
+        "Compact by default (`compact: true`): truncates `exec` streams (40 head / 10 tail lines, 8 KiB cap) and returns compact version strings for `ls-remote`. Pass `compact: false` for full output. " +
         "SECURITY: The 'exec' action runs arbitrary commands under a specific Node version. " +
         "Use PARE_NPM_ALLOWED_COMMANDS or PARE_ALLOWED_COMMANDS to restrict which commands can be executed.",
       annotations: { readOnlyHint: false, openWorldHint: true },
@@ -72,12 +76,12 @@ export function registerNvmTool(server: McpServer) {
             "For 'ls-remote': limit to last N major Node.js versions (default: 4). " +
               "Reduces output size significantly.",
           ),
+        compact: compactInput,
       },
-      // Output schema varies by action — we use the union's largest schema for registration
-      // and return the appropriate one per action
+      // Unified flat schema covering all 5 nvm actions (no top-level union).
       outputSchema: NvmResultSchema,
     },
-    async ({ action, path, version, command, args, majorVersions }) => {
+    async ({ action, path, version, command, args, majorVersions, compact }) => {
       const cwd = path || process.cwd();
 
       // Validate inputs for exec action
@@ -113,7 +117,8 @@ export function registerNvmTool(server: McpServer) {
         const result = await runNvmCommand(nvmArgs, { timeout: 300_000, cwd });
 
         const data = parseNvmExecOutput(version, result.exitCode, result.stdout, result.stderr);
-        return dualOutput(data, formatNvmExec);
+        const output = compact !== false ? compactNvmExecMap(data) : data;
+        return dualOutput(output, formatNvmExec);
       }
 
       // ── action: ls-remote ─────────────────────────────────────────────
@@ -124,7 +129,8 @@ export function registerNvmTool(server: McpServer) {
         }
 
         const data = parseNvmLsRemoteOutput(lsRemoteResult.stdout, majorVersions ?? 4);
-        return dualOutput(data, formatNvmLsRemote);
+        const output = compact !== false ? compactNvmLsRemoteMap(data) : data;
+        return dualOutput(output, formatNvmLsRemote);
       }
 
       if (action === "version") {
